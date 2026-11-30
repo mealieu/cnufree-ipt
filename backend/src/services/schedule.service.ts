@@ -14,6 +14,7 @@ import {
   UpdateScheduleInput,
 } from '../schemas/schedule.schema';
 import { Database } from '../types/database.types';
+import { NotificationService } from './notifications.service';
 
 type ScheduleRow = Database['public']['Tables']['schedules']['Row'];
 type ScheduleInsert = Database['public']['Tables']['schedules']['Insert'];
@@ -281,6 +282,14 @@ export class ScheduleService {
       );
     }
 
+    // Event integration [BE-11]: Notify connected friends of schedule addition
+    NotificationService.notifyFriendsOfScheduleChange(
+      supabase,
+      userId,
+      'created',
+      data.title
+    ).catch(() => {});
+
     return formatScheduleRow(data);
   }
 
@@ -421,6 +430,14 @@ export class ScheduleService {
       );
     }
 
+    // Event integration [BE-11]: Notify connected friends of schedule update
+    NotificationService.notifyFriendsOfScheduleChange(
+      supabase,
+      userId,
+      'updated',
+      updated.title
+    ).catch(() => {});
+
     return formatScheduleRow(updated);
   }
 
@@ -456,6 +473,14 @@ export class ScheduleService {
         'Schedule entry does not exist or does not belong to you.'
       );
     }
+
+    // Event integration [BE-11]: Notify connected friends of schedule deletion
+    NotificationService.notifyFriendsOfScheduleChange(
+      supabase,
+      userId,
+      'deleted',
+      'a schedule block'
+    ).catch(() => {});
 
     return { id: scheduleId };
   }
