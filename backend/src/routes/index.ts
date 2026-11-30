@@ -6,6 +6,9 @@ import { schedulesRouter } from './schedules';
 import { friendsRouter } from './friends';
 import { groupsRouter } from './groups';
 import { availabilityRouter } from './availability';
+import { ocrRouter } from './ocr';
+import { notificationsRouter } from './notifications';
+import { shareLinksRouter, publicSharedRouter } from './sharedLinks';
 
 const apiRouter = Router();
 
@@ -55,8 +58,12 @@ apiRouter.use('/friends', friendsRouter);
 apiRouter.use('/groups', groupsRouter);
 // [BE-08] & [BE-09] Availability, Overlap Engine & Schedule Permissions APIs
 apiRouter.use('/availability', availabilityRouter);
-// [BE-10] apiRouter.use('/ocr', ocrRouter);
-// [BE-11] apiRouter.use('/notifications', notificationsRouter);
-// [BE-12] apiRouter.use('/shared-links', sharedLinksRouter);
+// [BE-10] OCR Schedule Import API
+apiRouter.use('/ocr', ocrRouter);
+// [BE-11] Notifications Service APIs
+apiRouter.use('/notifications', notificationsRouter);
+// [BE-12] Shareable Link APIs (User Management & Public Access)
+apiRouter.use('/share-links', shareLinksRouter);
+apiRouter.use('/shared', publicSharedRouter);
 
 export { apiRouter };
