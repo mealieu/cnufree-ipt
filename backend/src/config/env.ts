@@ -18,6 +18,9 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z
     .string()
     .min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
+  GEMINI_API_KEY: z.string().min(1).optional(),
+  SUPABASE_STORAGE_BUCKET_TIMETABLES: z.string().default('timetables'),
+  CLIENT_BASE_URL: z.string().default('http://localhost:8081'),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);
