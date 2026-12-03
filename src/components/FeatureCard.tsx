@@ -1,5 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, ViewStyle } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ViewStyle,
+  TouchableOpacity,
+  Platform,
+} from 'react-native';
 import { COLORS } from '../constants/colors';
 import { FONTS } from '../constants/typography';
 
@@ -7,39 +14,71 @@ interface FeatureCardProps {
   title: string;
   description: string;
   isCenter?: boolean;
-  alignRight?: boolean; 
+  alignRight?: boolean;
   style?: ViewStyle;
   icon?: string;
+  onPress?: () => void;
+  accessibilityLabel?: string;
 }
 
-export const FeatureCard: React.FC<FeatureCardProps> = ({ 
-  title, 
-  description, 
-  isCenter = false, 
+export const FeatureCard: React.FC<FeatureCardProps> = ({
+  title,
+  description,
+  isCenter = false,
   alignRight = false,
-  style, 
-  icon 
+  style,
+  icon,
+  onPress,
+  accessibilityLabel,
 }) => {
-  return (
-    <View style={[
-      styles.card, 
-      isCenter ? styles.centerCard : styles.sideCard, 
-      alignRight && styles.alignRightContainer, 
-      style
-    ]}>
+  const cardStyle = [
+    styles.card,
+    isCenter ? styles.centerCard : styles.sideCard,
+    alignRight && styles.alignRightContainer,
+    onPress && Platform.OS === 'web' ? ({ cursor: 'pointer' } as ViewStyle) : null,
+    style,
+  ];
+
+  const content = (
+    <>
       <Text style={[styles.icon, alignRight && styles.alignRightText]}>{icon}</Text>
-      <Text style={[
-        styles.title, 
-        isCenter ? styles.centerText : styles.sideText,
-        alignRight && styles.alignRightText
-      ]}>{title}</Text>
-      <Text style={[
-        styles.description, 
-        isCenter ? styles.centerDescription : styles.sideDescription,
-        alignRight && styles.alignRightText
-      ]}>{description}</Text>
-    </View>
+      <Text
+        style={[
+          styles.title,
+          isCenter ? styles.centerText : styles.sideText,
+          alignRight && styles.alignRightText,
+        ]}
+      >
+        {title}
+      </Text>
+      <Text
+        style={[
+          styles.description,
+          isCenter ? styles.centerDescription : styles.sideDescription,
+          alignRight && styles.alignRightText,
+        ]}
+      >
+        {description}
+      </Text>
+    </>
   );
+
+  if (onPress) {
+    return (
+      <TouchableOpacity
+        style={cardStyle}
+        onPress={onPress}
+        activeOpacity={0.92}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel || title}
+        accessibilityState={{ selected: isCenter }}
+      >
+        {content}
+      </TouchableOpacity>
+    );
+  }
+
+  return <View style={cardStyle}>{content}</View>;
 };
 
 const styles = StyleSheet.create({
@@ -49,19 +88,18 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#000000', 
-    position: 'absolute',
+    borderColor: '#000000',
   },
   centerCard: {
     backgroundColor: COLORS.darkGreen,
     zIndex: 10,
-    height: 240, 
+    height: 240,
     width: 150,
     borderColor: '#000000',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 5,
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
     elevation: 5,
   },
   sideCard: {
@@ -69,7 +107,7 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   icon: {
-    fontSize: 24, 
+    fontSize: 24,
     marginBottom: 10,
   },
   title: {
@@ -101,5 +139,5 @@ const styles = StyleSheet.create({
   },
   alignRightText: {
     textAlign: 'right',
-  }
+  },
 });
