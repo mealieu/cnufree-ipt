@@ -6,6 +6,7 @@ import {
   SendFriendRequestInput,
 } from '../schemas/friends.schema';
 import { computeInitials } from './profile.service';
+import { NotificationService } from './notifications.service';
 import { Database } from '../types/database.types';
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row'];
@@ -622,25 +623,18 @@ export class FriendsService {
 
     if (targetProfile.notify_friend_requests) {
       const callerName = callerProfile?.full_name || callerProfile?.username || 'A CNU Free user';
-      // Fire-and-forget notification creation
-      try {
-        await client
-          .from('notifications')
-          .insert({
-            user_id: targetUserId,
-            actor_id: currentUserId,
-            category: 'friend_request_received',
-            title: 'New Friend Request',
-            detail_text: `${callerName} sent you a friend request.`,
-            is_read: false,
-            metadata: {
-              requestId: savedRequestId,
-              senderUsername: callerProfile?.username,
-            },
-          });
-      } catch (err: unknown) {
-        console.warn('[FriendsService] Failed to create friend request notification:', err);
-      }
+      await NotificationService.createEventNotification(client, {
+        recipientUserId: targetUserId,
+        actorUserId: currentUserId,
+        category: 'friend_request_received',
+        title: 'New Friend Request',
+        detailText: `${callerName} sent you a friend request.`,
+        metadata: {
+          requestId: savedRequestId,
+          senderUsername: callerProfile?.username,
+        },
+        dedupKey: { field: 'requestId', value: savedRequestId },
+      });
     }
 
     const targetDisplayName =
@@ -965,24 +959,18 @@ export class FriendsService {
 
       const receiverName = receiverProfile?.full_name || receiverProfile?.username || 'A friend';
 
-      try {
-        await client
-          .from('notifications')
-          .insert({
-            user_id: request.sender_id,
-            actor_id: currentUserId,
-            category: 'friend_request_accepted',
-            title: 'Friend Request Accepted',
-            detail_text: `${receiverName} accepted your friend request.`,
-            is_read: false,
-            metadata: {
-              requestId: request.id,
-              friendId: currentUserId,
-            },
-          });
-      } catch (err: unknown) {
-        console.warn('[FriendsService] Failed to create acceptance notification:', err);
-      }
+      await NotificationService.createEventNotification(client, {
+        recipientUserId: request.sender_id,
+        actorUserId: currentUserId,
+        category: 'friend_request_accepted',
+        title: 'Friend Request Accepted',
+        detailText: `${receiverName} accepted your friend request.`,
+        metadata: {
+          requestId: request.id,
+          friendId: currentUserId,
+        },
+        dedupKey: { field: 'requestId', value: request.id },
+      });
     }
 
     return {

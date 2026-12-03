@@ -1,4 +1,4 @@
-import { TypedSupabaseClient } from '../config/supabase';
+import { supabaseAdmin, TypedSupabaseClient } from '../config/supabase';
 import { AppError } from '../middleware/errorHandler';
 import {
   FormattedNotificationResponse,
@@ -7,9 +7,11 @@ import {
   NotificationCategoryType,
 } from '../schemas/notifications.schema';
 import { computeInitials } from './profile.service';
-import { Database } from '../types/database.types';
+import { Database, Json } from '../types/database.types';
 
 type NotificationRow = Database['public']['Tables']['notifications']['Row'];
+
+const SCHEDULE_DEDUP_WINDOW_MS = 60_000; // 60 seconds
 
 export class NotificationService {
   /**
@@ -28,13 +30,15 @@ export class NotificationService {
       row.created_at
     );
 
-    const actorFullName = actorProfile?.full_name || actorProfile?.username || 'A user';
+    const actorFullName =
+      actorProfile?.full_name || actorProfile?.username || 'A user';
     const actorUsername = actorProfile?.username || '';
     const actorInitials = computeInitials(null, null, actorFullName);
 
     let actionText = '';
     let badgeLabel = 'Notification';
-    let targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list' = 'friends_list';
+    let targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list' =
+      'friends_list';
 
     switch (row.category) {
       case 'friend_request_received':
@@ -86,6 +90,7 @@ export class NotificationService {
 
   /**
    * Retrieves a paginated list of notifications for the authenticated user.
+   * Uses the user-scoped RLS Supabase client and surfaces all database errors explicitly.
    */
   static async listNotifications(
     client: TypedSupabaseClient,
@@ -120,31 +125,42 @@ export class NotificationService {
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
-    const { data: rows, count: totalCount, error } = await queryBuilder;
-
-    if (error) {
-      throw new AppError(
-        500,
-        'DATABASE_ERROR',
-        `Failed to retrieve notifications: ${error.message}`
-      );
-    }
-
-    // Fetch unread count in parallel
-    const { count: unreadCount, error: unreadErr } = await client
+    const unreadQuery = client
       .from('notifications')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)
       .eq('is_read', false);
 
-    if (unreadErr) {
-      console.warn('[NotificationService] Failed to count unread notifications:', unreadErr.message);
+    // Execute list and unread-count queries concurrently
+    const [listResult, unreadResult] = await Promise.all([
+      queryBuilder,
+      unreadQuery,
+    ]);
+
+    if (listResult.error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to retrieve notifications: ${listResult.error.message}`
+      );
     }
+
+    if (unreadResult.error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to count unread notifications: ${unreadResult.error.message}`
+      );
+    }
+
+    const rows = listResult.data || [];
+    const totalCount = listResult.count ?? 0;
+    const unreadCount = unreadResult.count ?? 0;
 
     // Batch fetch actor profiles if present
     const actorIds = Array.from(
       new Set(
-        (rows || [])
+        rows
           .map((r) => r.actor_id)
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
       )
@@ -152,14 +168,27 @@ export class NotificationService {
 
     const profileMap = new Map<
       string,
-      { id: string; full_name: string; username: string; avatar_url: string | null }
+      {
+        id: string;
+        full_name: string;
+        username: string;
+        avatar_url: string | null;
+      }
     >();
 
     if (actorIds.length > 0) {
-      const { data: profiles } = await client
+      const { data: profiles, error: profileErr } = await client
         .from('profiles')
         .select('id, full_name, username, avatar_url')
         .in('id', actorIds);
+
+      if (profileErr) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to load notification actor profiles: ${profileErr.message}`
+        );
+      }
 
       if (profiles) {
         for (const p of profiles) {
@@ -168,17 +197,19 @@ export class NotificationService {
       }
     }
 
-    const formatted = (rows || []).map((row) =>
-      this.formatNotification(row, row.actor_id ? profileMap.get(row.actor_id) : null)
+    const formatted = rows.map((row) =>
+      this.formatNotification(
+        row,
+        row.actor_id ? profileMap.get(row.actor_id) : null
+      )
     );
 
-    const total = totalCount || 0;
-    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
     return {
       notifications: formatted,
-      total,
-      unreadCount: unreadCount || 0,
+      total: totalCount,
+      unreadCount,
       page,
       limit,
       totalPages,
@@ -206,18 +237,48 @@ export class NotificationService {
       );
     }
 
-    return count || 0;
+    return count ?? 0;
   }
 
   /**
-   * Marks a single notification as read, enforcing recipient ownership.
+   * Helper to load a single actor profile preview when formatting a single notification.
+   */
+  private static async fetchActorProfile(
+    client: TypedSupabaseClient,
+    actorId: string | null
+  ): Promise<{
+    id: string;
+    full_name: string;
+    username: string;
+    avatar_url: string | null;
+  } | null> {
+    if (!actorId) return null;
+
+    const { data, error } = await client
+      .from('profiles')
+      .select('id, full_name, username, avatar_url')
+      .eq('id', actorId)
+      .maybeSingle();
+
+    if (error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to load actor profile: ${error.message}`
+      );
+    }
+
+    return data;
+  }
+
+  /**
+   * Marks a single notification as read, enforcing recipient ownership via RLS and explicit user_id filter.
    */
   static async markAsRead(
     client: TypedSupabaseClient,
     userId: string,
     notificationId: string
   ): Promise<FormattedNotificationResponse> {
-    // Check if notification exists and belongs to current user
     const { data: existing, error: fetchErr } = await client
       .from('notifications')
       .select('*')
@@ -242,7 +303,8 @@ export class NotificationService {
     }
 
     if (existing.is_read) {
-      return this.formatNotification(existing);
+      const actor = await this.fetchActorProfile(client, existing.actor_id);
+      return this.formatNotification(existing, actor);
     }
 
     const { data: updated, error: updateErr } = await client
@@ -250,7 +312,7 @@ export class NotificationService {
       .update({ is_read: true })
       .eq('id', notificationId)
       .eq('user_id', userId)
-      .select()
+      .select('*')
       .single();
 
     if (updateErr) {
@@ -261,7 +323,8 @@ export class NotificationService {
       );
     }
 
-    return this.formatNotification(updated);
+    const actor = await this.fetchActorProfile(client, updated.actor_id);
+    return this.formatNotification(updated, actor);
   }
 
   /**
@@ -286,28 +349,117 @@ export class NotificationService {
       );
     }
 
-    return { updatedCount: data?.length || 0 };
+    return { updatedCount: data?.length ?? 0 };
   }
 
   /**
-   * Event Integration: Notifies connected friends when a user creates, updates, or deletes a schedule block.
-   * Checks friend notification preferences and blocked list.
+   * Creates a single deduplicated event notification using the authenticated actor's RLS client.
+   * Deduplicates against existing unread notifications with the same (recipient, actor, category, requestId).
+   */
+  static async createEventNotification(
+    client: TypedSupabaseClient,
+    params: {
+      recipientUserId: string;
+      actorUserId: string;
+      category: NotificationCategoryType;
+      title: string;
+      detailText: string;
+      metadata: Record<string, unknown>;
+      dedupKey?: { field: string; value: string };
+    }
+  ): Promise<{ inserted: boolean }> {
+    if (params.recipientUserId === params.actorUserId) {
+      return { inserted: false };
+    }
+
+    // Internal deduplication check (does not expose recipient notifications to caller)
+    if (params.dedupKey) {
+      try {
+        const { data: existingDup } = await supabaseAdmin
+          .from('notifications')
+          .select('id')
+          .eq('user_id', params.recipientUserId)
+          .eq('actor_id', params.actorUserId)
+          .eq('category', params.category)
+          .eq('is_read', false)
+          .contains('metadata', {
+            [params.dedupKey.field]: params.dedupKey.value,
+          })
+          .limit(1);
+
+        if (existingDup && existingDup.length > 0) {
+          return { inserted: false };
+        }
+      } catch (err: unknown) {
+        console.warn(
+          '[NotificationService] Deduplication check warning:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
+
+    // Insert using user-scoped client so BE-09 RLS policies (including block checks) apply
+    const { error } = await client.from('notifications').insert({
+      user_id: params.recipientUserId,
+      actor_id: params.actorUserId,
+      category: params.category,
+      title: params.title,
+      detail_text: params.detailText,
+      is_read: false,
+      metadata: params.metadata as Json,
+    });
+
+    if (error) {
+      console.warn(
+        `[NotificationService] Failed to persist ${params.category} notification: ${error.message}`
+      );
+      return { inserted: false };
+    }
+
+    return { inserted: true };
+  }
+
+  /**
+   * Event Integration: Notifies eligible connected friends when a user creates, updates,
+   * or deletes a schedule block.
+   *
+   * Security & Privacy Rules Enforced:
+   * - Respects caller's `schedule_visibility` (`only_me` -> no notifications; `selected_friends` -> permitted friends only).
+   * - Excludes bidirectionally blocked users.
+   * - Respects each recipient's `notify_schedule_updates` preference.
+   * - NEVER leaks private schedule titles, rooms, or notes in notification text or metadata.
+   * - Deduplicates rapid repeat notifications within a 60-second window.
    */
   static async notifyFriendsOfScheduleChange(
     client: TypedSupabaseClient,
     userId: string,
     action: 'created' | 'updated' | 'deleted',
-    scheduleTitle: string
-  ): Promise<void> {
+    scheduleId?: string
+  ): Promise<{ notifiedCount: number }> {
     try {
-      // 1. Fetch user's profile to obtain display name
-      const { data: userProfile } = await client
+      // 1. Fetch caller profile & visibility setting
+      const { data: userProfile, error: profileErr } = await client
         .from('profiles')
-        .select('id, full_name, username')
+        .select('id, full_name, username, schedule_visibility')
         .eq('id', userId)
         .maybeSingle();
 
-      const userName = userProfile?.full_name || userProfile?.username || 'A friend';
+      if (profileErr || !userProfile) {
+        if (profileErr) {
+          console.warn(
+            `[NotificationService] Failed to load caller profile for schedule notification: ${profileErr.message}`
+          );
+        }
+        return { notifiedCount: 0 };
+      }
+
+      // Respect BE-09 private visibility setting
+      if (userProfile.schedule_visibility === 'only_me') {
+        return { notifiedCount: 0 };
+      }
+
+      const userName =
+        userProfile.full_name || userProfile.username || 'A friend';
 
       // 2. Fetch all friendships
       const { data: friendships, error: friendErr } = await client
@@ -316,20 +468,23 @@ export class NotificationService {
         .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`);
 
       if (friendErr || !friendships || friendships.length === 0) {
-        return;
+        if (friendErr) {
+          console.warn(
+            `[NotificationService] Failed to query friendships for notification: ${friendErr.message}`
+          );
+        }
+        return { notifiedCount: 0 };
       }
 
       const friendUserIds = friendships.map((f) =>
         f.user_id_1 === userId ? f.user_id_2 : f.user_id_1
       );
 
-      // 3. Check blocked users
+      // 3. Exclude bidirectionally blocked users
       const { data: blockedList } = await client
         .from('blocked_users')
         .select('blocker_id, blocked_id')
-        .or(
-          `blocker_id.eq.${userId},blocked_id.eq.${userId}`
-        );
+        .or(`blocker_id.eq.${userId},blocked_id.eq.${userId}`);
 
       const blockedSet = new Set<string>();
       if (blockedList) {
@@ -339,44 +494,131 @@ export class NotificationService {
         }
       }
 
-      const eligibleFriends = friendUserIds.filter((id) => !blockedSet.has(id));
-      if (eligibleFriends.length === 0) return;
+      let eligibleFriends = friendUserIds.filter((id) => !blockedSet.has(id));
+      if (eligibleFriends.length === 0) return { notifiedCount: 0 };
 
-      // 4. Filter by friends who have enabled notify_schedule_updates
-      const { data: friendProfiles } = await client
+      // 4. If visibility is 'selected_friends', restrict to explicitly permitted friends/groups
+      if (userProfile.schedule_visibility === 'selected_friends') {
+        const { data: perms, error: permErr } = await client
+          .from('schedule_permissions')
+          .select('target_user_id, target_group_id')
+          .eq('owner_id', userId);
+
+        if (permErr || !perms || perms.length === 0) {
+          return { notifiedCount: 0 };
+        }
+
+        const permittedIds = new Set<string>();
+        const permittedGroupIds: string[] = [];
+
+        for (const p of perms) {
+          if (p.target_user_id) permittedIds.add(p.target_user_id);
+          if (p.target_group_id) permittedGroupIds.push(p.target_group_id);
+        }
+
+        if (permittedGroupIds.length > 0) {
+          const { data: groupMembers } = await client
+            .from('friend_group_members')
+            .select('member_id')
+            .in('group_id', permittedGroupIds);
+
+          if (groupMembers) {
+            for (const gm of groupMembers) {
+              permittedIds.add(gm.member_id);
+            }
+          }
+        }
+
+        eligibleFriends = eligibleFriends.filter((id) => permittedIds.has(id));
+        if (eligibleFriends.length === 0) return { notifiedCount: 0 };
+      }
+
+      // 5. Filter by friends who have enabled `notify_schedule_updates`
+      const { data: friendProfiles, error: fpErr } = await client
         .from('profiles')
         .select('id, notify_schedule_updates')
         .in('id', eligibleFriends)
         .eq('notify_schedule_updates', true);
 
-      if (!friendProfiles || friendProfiles.length === 0) return;
+      if (fpErr || !friendProfiles || friendProfiles.length === 0) {
+        return { notifiedCount: 0 };
+      }
 
-      const actionVerbs: Record<string, string> = {
-        created: 'added a new class to their schedule',
-        updated: 'updated their schedule',
-        deleted: 'removed a class from their schedule',
-      };
+      let recipientIds = friendProfiles.map((fp) => fp.id);
 
-      const verb = actionVerbs[action] || 'updated their schedule';
+      // 6. Deduplicate recent unread schedule-update notifications within 60 seconds
+      try {
+        const windowStart = new Date(
+          Date.now() - SCHEDULE_DEDUP_WINDOW_MS
+        ).toISOString();
 
-      // 5. Insert notifications in batch
-      const notificationRows = friendProfiles.map((fp) => ({
-        user_id: fp.id,
+        const { data: recentExisting } = await supabaseAdmin
+          .from('notifications')
+          .select('user_id')
+          .in('user_id', recipientIds)
+          .eq('actor_id', userId)
+          .eq('category', 'friend_schedule_updated')
+          .eq('is_read', false)
+          .gte('created_at', windowStart);
+
+        if (recentExisting && recentExisting.length > 0) {
+          const recentlyNotified = new Set(
+            recentExisting.map((r) => r.user_id)
+          );
+          recipientIds = recipientIds.filter((id) => !recentlyNotified.has(id));
+        }
+      } catch (dedupErr: unknown) {
+        console.warn(
+          '[NotificationService] Schedule notification deduplication check warning:',
+          dedupErr instanceof Error ? dedupErr.message : String(dedupErr)
+        );
+      }
+
+      if (recipientIds.length === 0) return { notifiedCount: 0 };
+
+      // Privacy-preserving message (NEVER expose private class titles, rooms, or notes)
+      const actionMessages: Record<'created' | 'updated' | 'deleted', string> =
+        {
+          created: `${userName} added a new entry to their schedule.`,
+          updated: `${userName} updated their schedule.`,
+          deleted: `${userName} removed an entry from their schedule.`,
+        };
+
+      const detailText = actionMessages[action];
+
+      // 7. Insert notifications using authenticated user client (enforces BE-09 RLS)
+      const notificationRows = recipientIds.map((recipientId) => ({
+        user_id: recipientId,
         actor_id: userId,
         category: 'friend_schedule_updated',
         title: 'Friend Schedule Updated',
-        detail_text: `${userName} ${verb}: "${scheduleTitle}".`,
+        detail_text: detailText,
         is_read: false,
         metadata: {
           action,
-          scheduleTitle,
-          actorUsername: userProfile?.username,
-        },
+          ...(scheduleId ? { scheduleId } : {}),
+          actorUsername: userProfile.username,
+        } as Json,
       }));
 
-      await client.from('notifications').insert(notificationRows);
+      const { error: insertErr } = await client
+        .from('notifications')
+        .insert(notificationRows);
+
+      if (insertErr) {
+        console.warn(
+          `[NotificationService] Failed to insert schedule update notifications: ${insertErr.message}`
+        );
+        return { notifiedCount: 0 };
+      }
+
+      return { notifiedCount: notificationRows.length };
     } catch (err: unknown) {
-      console.warn('[NotificationService] Non-critical error dispatching schedule notifications:', err);
+      console.warn(
+        '[NotificationService] Non-critical error dispatching schedule notifications:',
+        err instanceof Error ? err.message : String(err)
+      );
+      return { notifiedCount: 0 };
     }
   }
 }

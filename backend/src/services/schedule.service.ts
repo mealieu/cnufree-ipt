@@ -282,12 +282,12 @@ export class ScheduleService {
       );
     }
 
-    // Event integration [BE-11]: Notify connected friends of schedule addition
+    // Event integration [BE-11]: Notify eligible friends of schedule addition (privacy-safe)
     NotificationService.notifyFriendsOfScheduleChange(
       supabase,
       userId,
       'created',
-      data.title
+      data.id
     ).catch(() => {});
 
     return formatScheduleRow(data);
@@ -430,12 +430,12 @@ export class ScheduleService {
       );
     }
 
-    // Event integration [BE-11]: Notify connected friends of schedule update
+    // Event integration [BE-11]: Notify eligible friends of schedule update (privacy-safe)
     NotificationService.notifyFriendsOfScheduleChange(
       supabase,
       userId,
       'updated',
-      updated.title
+      updated.id
     ).catch(() => {});
 
     return formatScheduleRow(updated);
@@ -474,12 +474,12 @@ export class ScheduleService {
       );
     }
 
-    // Event integration [BE-11]: Notify connected friends of schedule deletion
+    // Event integration [BE-11]: Notify eligible friends of schedule deletion (privacy-safe)
     NotificationService.notifyFriendsOfScheduleChange(
       supabase,
       userId,
       'deleted',
-      'a schedule block'
+      scheduleId
     ).catch(() => {});
 
     return { id: scheduleId };
