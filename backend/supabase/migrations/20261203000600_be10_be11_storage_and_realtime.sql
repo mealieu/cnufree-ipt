@@ -1,6 +1,6 @@
 -- ============================================================================
 -- [BE-10] & [BE-11] Supabase Storage Bucket, Storage RLS, and Realtime Setup
--- Migration: 20261203000500_be10_be11_storage_and_realtime.sql
+-- Migration: 20261203000600_be10_be11_storage_and_realtime.sql
 --
 -- IMPORTANT:
 --   Do NOT execute this migration against the shared Supabase project without

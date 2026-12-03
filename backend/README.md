@@ -51,7 +51,8 @@ Node.js + TypeScript + Express + Supabase API workspace for the CNU Free Vacant 
    - `20261123000200_auth_profile_trigger.sql` (Auth triggers for profiles)
    - `20261128000300_be09_rls_policies.sql` (Row-Level Security policies for all tables)
    - `20261128000400_be08_availability_rpc.sql` (PostgreSQL RPC overlap functions)
-   - `20261203000500_be10_be11_storage_and_realtime.sql` (Private `timetables` Storage bucket + RLS policies, and `supabase_realtime` publication for `public.notifications`)
+   - `20261203000500_unique_ci_username_email.sql` (Case-insensitive unique indexes on username and email)
+   - `20261203000600_be10_be11_storage_and_realtime.sql` (Private `timetables` Storage bucket + RLS policies, and `supabase_realtime` publication for `public.notifications`)
 
 4. **Run TypeScript check and test suites**:
    ```bash
