@@ -39,6 +39,7 @@ export interface MutualFreeWindow {
 export interface FriendAvailability {
   id: string;
   name: string;
+  username?: string;
   nickname?: string;
   relationship?: string;
   initials: string;
@@ -46,10 +47,14 @@ export interface FriendAvailability {
   status: 'free' | 'busy' | 'unknown';
   isPrivate?: boolean;
   hasSchedule?: boolean;
-  untilTime?: string;          // e.g. "10:30AM" or "3:00AM"
-  nextActivity?: string;      // e.g. "3:00pm AL212"
-  currentActivity?: string;   // e.g. "Networking D216"
-  groups: Array<'bora' | 'courtside' | 'dyd'>;
+  canViewSchedule?: boolean;
+  hasMissingSchedule?: boolean;
+  privacyNotice?: string;
+  untilTime?: string;          // e.g. "10:30 AM" or "3:00 PM"
+  nextActivity?: string;       // e.g. "3:00 PM AL212"
+  currentActivity?: string;    // e.g. "Networking D216"
+  groups: FriendGroupId[];
+  groupLabels?: string[];
   freeSlots?: Array<{ startHour: number; endHour: number }>;
   scheduleNotes?: string;
   currentLocation?: string;

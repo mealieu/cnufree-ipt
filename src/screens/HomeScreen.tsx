@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -20,23 +26,21 @@ import { AvailabilityTimelineSlider } from '../components/dashboard/Availability
 import { BestWindowCard } from '../components/dashboard/BestWindowCard';
 import { FriendAvailabilitySection } from '../components/dashboard/FriendAvailabilitySection';
 import {
-  FullDayScheduleModal,
   FriendDetailModal,
   BestWindowModal,
 } from '../components/dashboard/DashboardModals';
 import {
-  CURRENT_USER,
-  FRIEND_GROUPS,
-  INITIAL_SCHEDULE_ACTIVITIES,
-  SAMPLE_FRIENDS,
-  SAMPLE_FRIEND_MARIA_DEBORAH,
   filterFriendsByGroup,
-  calculateBestWindow,
-  formatDashboardDate,
   TimeSlotTimeline,
+  TIMELINE_PERIODS,
 } from '../mock/dashboardData';
-import { FriendGroupId, FriendAvailability } from '../types/dashboard';
-
+import {
+  BestWindow,
+  FriendAvailability,
+  FriendGroupId,
+  FriendGroupOption,
+  ScheduleActivity,
+} from '../types/dashboard';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { FriendScheduleScreen } from './FriendScheduleScreen';
 import { PersonalScheduleScreen } from './PersonalScheduleScreen';
@@ -46,132 +50,217 @@ import { NotificationsScreen } from './NotificationsScreen';
 import { ProfileScreen } from './ProfileScreen';
 import { TabId } from '../types/navigation';
 import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
-// TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE]
-import { OcrScheduleImportScreen } from './OcrScheduleImportScreen';
-import { UploadCloudIcon } from '../components/ocr/OcrIcons';
+import { authService } from '../services/authService';
+import { fetchHomeDashboardData } from '../services/dashboardService';
 
 export interface HomeScreenProps {
   onLogout?: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
-
-  // State
+  // Navigation & Profile State
   const [activeTab, setActiveTab] = useState<TabId>('home');
-  const [currentUserProfile, setCurrentUserProfile] = useState(() => getStoredProfile());
+  const [currentUserProfile, setCurrentUserProfile] = useState(() =>
+    authService.getCurrentUser() || getStoredProfile()
+  );
+  const [liveUserName, setLiveUserName] = useState<string | undefined>(undefined);
 
-  useEffect(() => {
-    const unsubscribe = subscribeToProfile((updated) => {
-      setCurrentUserProfile(updated);
-    });
-    return unsubscribe;
-  }, []);
-  // TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE]
-  const [isOcrImportOpen, setIsOcrImportOpen] = useState(false);
+  // Live Dashboard State
   const [selectedGroup, setSelectedGroup] = useState<FriendGroupId>('all');
-  const [scheduleActivities] = useState(INITIAL_SCHEDULE_ACTIVITIES);
-  const [isEmptyDemoActive, setIsEmptyDemoActive] = useState(false);
-  const [friendsList] = useState(SAMPLE_FRIENDS);
-  const [activeTimelinePeriod, setActiveTimelinePeriod] = useState<TimeSlotTimeline | null>(null);
+  const [friendGroups, setFriendGroups] = useState<FriendGroupOption[]>([
+    { id: 'all', label: 'All Friends' },
+  ]);
+  const [scheduleActivities, setScheduleActivities] = useState<ScheduleActivity[]>([]);
+  const [friendsList, setFriendsList] = useState<FriendAvailability[]>([]);
+  const [bestWindow, setBestWindow] = useState<BestWindow | null>(null);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
+  const [activeTimelinePeriod, setActiveTimelinePeriod] =
+    useState<TimeSlotTimeline>(TIMELINE_PERIODS[0]);
 
-  // Modals & Sheets
-  const [isFullDayModalVisible, setIsFullDayModalVisible] = useState(false);
+  // Request Status State
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Modals & Detail Navigation
   const [selectedFriend, setSelectedFriend] = useState<FriendAvailability | null>(null);
-  const [viewingSchedulePerson, setViewingSchedulePerson] = useState<FriendAvailability | 'me' | null>(null);
+  const [viewingSchedulePerson, setViewingSchedulePerson] =
+    useState<FriendAvailability | 'me' | null>(null);
   const [isBestWindowModalVisible, setIsBestWindowModalVisible] = useState(false);
 
-  // View all toggles
+  // "View all" section expansion toggles
   const [showAllFree, setShowAllFree] = useState(false);
   const [showAllBusy, setShowAllBusy] = useState(false);
   const [showAllUnknown, setShowAllUnknown] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
 
-  // Filtered friends
+  // Mounted & AbortController refs to prevent stale updates on unmounted screen
+  const isMountedRef = useRef<boolean>(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const unsubscribe = subscribeToProfile((updated) => {
+      if (isMountedRef.current) {
+        setCurrentUserProfile(updated);
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+      unsubscribe();
+    };
+  }, []);
+
+  const loadDashboard = useCallback(
+    async (options?: { isRefresh?: boolean; groupOverride?: FriendGroupId }) => {
+      const isRefresh = options?.isRefresh === true;
+      const targetGroup = options?.groupOverride ?? selectedGroup;
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setIsInitialLoading((prev) =>
+          friendsList.length === 0 && scheduleActivities.length === 0 ? true : prev
+        );
+      }
+      setLoadError(null);
+
+      try {
+        const result = await fetchHomeDashboardData({
+          groupId: targetGroup,
+          signal: controller.signal,
+        });
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        setScheduleActivities(result.scheduleActivities);
+        setFriendGroups(result.groups);
+        setFriendsList(result.friends);
+        setBestWindow(result.bestWindow);
+        setUnreadNotificationCount(result.unreadCount);
+        if (result.userName) {
+          setLiveUserName(result.userName);
+        }
+        setLoadError(result.errorMessage);
+
+        // Reset group selection cleanly if a previously selected group no longer exists
+        if (
+          targetGroup !== 'all' &&
+          !result.groups.some((g) => g.id === targetGroup)
+        ) {
+          setSelectedGroup('all');
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMountedRef.current) {
+          return;
+        }
+        setLoadError(
+          err?.message || 'Unable to load dashboard updates. Pull down to retry.'
+        );
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsInitialLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [selectedGroup, friendsList.length, scheduleActivities.length]
+  );
+
+  // Fetch live data whenever Home is the active view or the selected group changes
+  useEffect(() => {
+    if (activeTab === 'home' && viewingSchedulePerson === null) {
+      loadDashboard({ isRefresh: false, groupOverride: selectedGroup });
+    }
+  }, [activeTab, viewingSchedulePerson, selectedGroup]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onRefresh = useCallback(() => {
+    loadDashboard({ isRefresh: true });
+  }, [loadDashboard]);
+
+  const handleSelectGroup = useCallback((groupId: FriendGroupId) => {
+    setSelectedGroup(groupId);
+    setShowAllFree(false);
+    setShowAllBusy(false);
+    setShowAllUnknown(false);
+  }, []);
+
+  // Filtered friends for active group
   const filteredFriends = useMemo(() => {
     return filterFriendsByGroup(friendsList, selectedGroup);
   }, [friendsList, selectedGroup]);
 
-  // Split into Free Now and Busy
+  // Split into Free Now, Busy, and Unknown / Private
   const freeFriends = useMemo(() => {
-    return filteredFriends.filter((f) => f.status === 'free');
+    return filteredFriends.filter(
+      (f) => !f.isPrivate && f.hasSchedule !== false && f.status === 'free'
+    );
   }, [filteredFriends]);
 
   const busyFriends = useMemo(() => {
-    return filteredFriends.filter((f) => f.status === 'busy');
+    return filteredFriends.filter(
+      (f) => !f.isPrivate && f.hasSchedule !== false && f.status === 'busy'
+    );
   }, [filteredFriends]);
 
   const unknownFriends = useMemo(() => {
     return filteredFriends.filter(
       (f) =>
-        f.status === 'unknown' ||
         f.isPrivate === true ||
+        f.hasSchedule === false ||
+        f.status === 'unknown' ||
         (f.status !== 'free' && f.status !== 'busy')
     );
   }, [filteredFriends]);
 
-  // Dynamically calculate Best Window Today for selected group
-  const bestWindow = useMemo(() => {
-    return calculateBestWindow(friendsList, selectedGroup);
-  }, [friendsList, selectedGroup]);
+  const resolvedGreetingName = useMemo(() => {
+    if (liveUserName) {
+      return liveUserName;
+    }
+    const authUser = authService.getCurrentUser();
+    if (authUser?.firstName) {
+      return authUser.firstName;
+    }
+    if (authUser?.fullName) {
+      return authUser.fullName.split(/\s+/)[0];
+    }
+    if (currentUserProfile?.firstName && authService.isAuthenticated()) {
+      return currentUserProfile.firstName;
+    }
+    return 'there';
+  }, [liveUserName, currentUserProfile]);
 
-  // Pull-to-refresh simulation
-  const onRefresh = React.useCallback(() => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 600);
-  }, []);
-
-  // If viewing Friends main screen (FS-01)
+  // Sub-tab screens
   if (activeTab === 'friends') {
-    return (
-      <FriendsScreen
-        onNavigateTab={(tab) => setActiveTab(tab)}
-      />
-    );
+    return <FriendsScreen onNavigateTab={(tab) => setActiveTab(tab)} />;
   }
 
-  // If viewing Shared Schedule screen (SS-01)
   if (activeTab === 'shared') {
     return (
       <SharedScheduleScreen
         onNavigateTab={(tab) => setActiveTab(tab)}
+        initialGroupId={selectedGroup !== 'all' ? selectedGroup : undefined}
       />
     );
   }
 
-  // If viewing Notifications screen (NS-01 / NS-02 / NS-03)
   if (activeTab === 'notifications') {
     return (
       <NotificationsScreen
         onBack={() => setActiveTab('home')}
         onNavigateTab={(tab) => setActiveTab(tab)}
+        onUnreadCountChange={(count) => setUnreadNotificationCount(count)}
       />
     );
   }
 
-  // TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE]
-  if (isOcrImportOpen) {
-    return (
-      <OcrScheduleImportScreen
-        onClose={() => {
-          setIsOcrImportOpen(false);
-          setActiveTab('home');
-        }}
-        onBackToHome={() => {
-          setIsOcrImportOpen(false);
-          setActiveTab('home');
-        }}
-        onViewMySchedule={() => {
-          setIsOcrImportOpen(false);
-          setActiveTab('home');
-          setViewingSchedulePerson('me');
-        }}
-      />
-    );
-  }
-
-  // If viewing personal schedule (PS-03 / HS-05)
   if (viewingSchedulePerson === 'me') {
     return (
       <PersonalScheduleScreen
@@ -184,7 +273,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
     );
   }
 
-  // If viewing dedicated individual friend schedule screen (HS-10 / HS-12)
   if (viewingSchedulePerson) {
     return (
       <FriendScheduleScreen
@@ -199,7 +287,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
     );
   }
 
-  // If viewing Profile & Settings screen with Edit Profile (PS-01 / PS-02)
   if (activeTab === 'profile') {
     return (
       <ProfileScreen
@@ -227,120 +314,131 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
       >
         <View style={styles.contentContainer}>
           {/* 1. Personalized Greeting and Date */}
-          <HeaderGreeting
-            userName={
-              currentUserProfile.firstName ||
-              currentUserProfile.fullName ||
-              CURRENT_USER.name
-            }
-          />
+          <HeaderGreeting userName={resolvedGreetingName} />
 
-          {/* TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE] */}
-          <TouchableOpacity
-            style={styles.ocrHarnessBanner}
-            onPress={() => setIsOcrImportOpen(true)}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Open OCR Schedule Import"
-          >
-            <View style={styles.ocrHarnessIconWrap}>
-              <UploadCloudIcon size={18} color={COLORS.white} />
+          {/* Non-crashing Error Banner with Retry */}
+          {loadError && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryPill}
+                onPress={() => loadDashboard({ isRefresh: false })}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading Home dashboard"
+              >
+                <Text style={styles.retryPillText}>Retry</Text>
+              </TouchableOpacity>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.ocrHarnessTitle}>Import Schedule via OCR (PS-06)</Text>
-              <Text style={styles.ocrHarnessSubtitle}>Upload timetable, preview, review & confirm</Text>
-            </View>
-            <Text style={styles.ocrHarnessArrow}>›</Text>
-          </TouchableOpacity>
+          )}
 
           {/* 2. Today's Schedule Card */}
           <ScheduleSummaryCard
             activities={scheduleActivities}
             onViewFullDay={() => setViewingSchedulePerson('me')}
-            timeMarkers={
-              activeTimelinePeriod?.timeMarkers || ['8:00AM', '1:00PM', '3:00 PM']
-            }
-            onToggleEmptyDemo={() => setIsEmptyDemoActive(!isEmptyDemoActive)}
-            isEmptyDemoActive={isEmptyDemoActive}
+            timeMarkers={activeTimelinePeriod.timeMarkers}
+            windowStartHour={activeTimelinePeriod.startHour}
+            windowEndHour={activeTimelinePeriod.endHour}
+            isLoading={isInitialLoading}
           />
 
           {/* 3. Friend Group Filter Tabs */}
           <FriendGroupFilter
-            groups={FRIEND_GROUPS}
+            groups={friendGroups}
             selectedGroup={selectedGroup}
-            onSelectGroup={(groupId) => setSelectedGroup(groupId)}
+            onSelectGroup={handleSelectGroup}
           />
 
           {/* 4. Friends' Availability Overview */}
           <AvailabilityOverview
             friends={filteredFriends}
-            isLoading={refreshing}
+            isLoading={isInitialLoading || refreshing}
           />
 
           {/* 5. Friends' Availability Timeline Slider */}
           <AvailabilityTimelineSlider
+            friends={filteredFriends}
             onPeriodChange={(period) => setActiveTimelinePeriod(period)}
           />
 
-          {/* 5. Best Window Today Recommendation Card */}
+          {/* 6. Best Window Today Recommendation Card */}
           <BestWindowCard
             bestWindow={bestWindow}
             onPressSuggested={() => setIsBestWindowModalVisible(true)}
           />
 
-          {/* 6. Friends' Availability Lists (Free Now & Busy) */}
-          <FriendAvailabilitySection
-            freeFriends={freeFriends}
-            busyFriends={busyFriends}
-            unknownFriends={unknownFriends}
-            onSelectFriend={(friend) => {
-              if (friend.isPrivate || friend.status === 'unknown') {
-                setSelectedFriend(friend);
-              } else {
-                setViewingSchedulePerson(friend);
-              }
-            }}
-            onViewAllFree={() => setShowAllFree(!showAllFree)}
-            onViewAllBusy={() => setShowAllBusy(!showAllBusy)}
-            onViewAllUnknown={() => setShowAllUnknown(!showAllUnknown)}
-            showAllFree={showAllFree}
-            showAllBusy={showAllBusy}
-            showAllUnknown={showAllUnknown}
-          />
+          {/* 7. Friends' Availability Lists (or Empty Onboarding CTA when 0 friends exist) */}
+          {!isInitialLoading &&
+          friendsList.length === 0 &&
+          selectedGroup === 'all' &&
+          !loadError ? (
+            <View style={styles.emptyFriendsCard}>
+              <Text style={styles.emptyFriendsTitle}>No connected friends yet</Text>
+              <Text style={styles.emptyFriendsSubtext}>
+                Connect with classmates to see who is free right now and find common study or lunch windows.
+              </Text>
+              <TouchableOpacity
+                style={styles.findFriendsButton}
+                onPress={() => setActiveTab('friends')}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Find friends"
+              >
+                <Text style={styles.findFriendsButtonText}>Find Friends ›</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FriendAvailabilitySection
+              freeFriends={freeFriends}
+              busyFriends={busyFriends}
+              unknownFriends={unknownFriends}
+              onSelectFriend={(friend) => {
+                if (
+                  friend.isPrivate ||
+                  friend.canViewSchedule === false ||
+                  friend.hasSchedule === false ||
+                  friend.status === 'unknown'
+                ) {
+                  setSelectedFriend(friend);
+                } else {
+                  setViewingSchedulePerson(friend);
+                }
+              }}
+              onViewAllFree={() => setShowAllFree(!showAllFree)}
+              onViewAllBusy={() => setShowAllBusy(!showAllBusy)}
+              onViewAllUnknown={() => setShowAllUnknown(!showAllUnknown)}
+              showAllFree={showAllFree}
+              showAllBusy={showAllBusy}
+              showAllUnknown={showAllUnknown}
+            />
+          )}
         </View>
       </ScrollView>
 
       {/* ================= INTERACTIVE MODALS ================= */}
-      {/* Full Day Schedule Modal */}
-      <FullDayScheduleModal
-        visible={isFullDayModalVisible}
-        onClose={() => setIsFullDayModalVisible(false)}
-        activities={scheduleActivities}
-        dateString={formatDashboardDate()}
-      />
-
-      {/* Friend Detail Modal */}
       <FriendDetailModal
         friend={selectedFriend}
         visible={!!selectedFriend}
         onClose={() => setSelectedFriend(null)}
-        onCompareTimetable={(f) => setViewingSchedulePerson(f)}
+        onCompareTimetable={(f) => {
+          if (!f.isPrivate && f.canViewSchedule !== false) {
+            setViewingSchedulePerson(f);
+          }
+        }}
       />
 
-      {/* Best Window Modal */}
       <BestWindowModal
         bestWindow={bestWindow}
         visible={isBestWindowModalVisible}
         onClose={() => setIsBestWindowModalVisible(false)}
+        onOpenSharedSchedule={() => setActiveTab('shared')}
       />
 
-      {/* Bottom Navigation Bar from Figma Screenshot */}
+      {/* Bottom Navigation Bar with synced live unread notification count */}
       <BottomNavBar
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-        }}
-        notificationBadgeCount={0}
+        onTabChange={(tab) => setActiveTab(tab)}
+        notificationBadgeCount={unreadNotificationCount}
       />
     </SafeAreaView>
   );
@@ -350,60 +448,87 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.cream,
-    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 0) : 0,
+    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0,
   },
   scrollView: {
     flex: 1,
     backgroundColor: COLORS.cream,
   },
   scrollContent: {
-    paddingBottom: 85, // Padding so bottom nav never overlaps cards
+    paddingBottom: 85,
   },
   contentContainer: {
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
   },
-  ocrHarnessBanner: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    backgroundColor: '#829C83',
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
     borderRadius: 14,
     paddingVertical: 10,
     paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#4A5E4C',
+    marginHorizontal: 18,
+    marginBottom: 8,
+    gap: 10,
   },
-  ocrHarnessIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#566A57',
-    justifyContent: 'center',
-    alignItems: 'center',
+  errorBannerText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#642420',
+    lineHeight: 17,
   },
-  ocrHarnessTitle: {
+  retryPill: {
+    backgroundColor: '#7A2E29',
+    borderRadius: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  retryPillText: {
     fontFamily: FONTS.bold,
-    fontSize: 13,
+    fontSize: 12,
     color: COLORS.white,
   },
-  ocrHarnessSubtitle: {
-    fontFamily: FONTS.regular,
-    fontSize: 11,
-    color: '#E8F0E6',
-    marginTop: 1,
+  emptyFriendsCard: {
+    backgroundColor: COLORS.sageCardBg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.sageCardBorder,
+    marginHorizontal: 18,
+    marginVertical: 8,
+    paddingVertical: 18,
+    paddingHorizontal: 18,
+    alignItems: 'center',
   },
-  ocrHarnessArrow: {
+  emptyFriendsTitle: {
     fontFamily: FONTS.bold,
-    fontSize: 18,
+    fontSize: 16,
+    color: COLORS.textDark,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  emptyFriendsSubtext: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: '#243629',
+    lineHeight: 18,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  findFriendsButton: {
+    backgroundColor: COLORS.darkGreen,
+    borderRadius: 20,
+    paddingVertical: 8,
+    paddingHorizontal: 18,
+  },
+  findFriendsButtonText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
     color: COLORS.white,
   },
 });

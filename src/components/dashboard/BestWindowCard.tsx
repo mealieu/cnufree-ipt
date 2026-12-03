@@ -8,6 +8,7 @@ import {
 import { BestWindow } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
+import { normalizeEmbeddedTimes } from '../../utils/dashboardTime';
 
 interface BestWindowCardProps {
   bestWindow: BestWindow | null;
@@ -36,7 +37,9 @@ export const BestWindowCard: React.FC<BestWindowCardProps> = ({
       <Text style={styles.eyebrow}>BEST WINDOW TODAY</Text>
 
       {/* Main Time Range */}
-      <Text style={styles.timeRangeText}>{bestWindow.timeRange}</Text>
+      <Text style={styles.timeRangeText}>
+        {normalizeEmbeddedTimes(bestWindow.timeRange)}
+      </Text>
 
       {/* Free Friends Description */}
       <Text style={styles.descriptionText}>{bestWindow.description}</Text>

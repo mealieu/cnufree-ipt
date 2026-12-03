@@ -10,7 +10,7 @@ interface HeaderGreetingProps {
 }
 
 export const HeaderGreeting: React.FC<HeaderGreetingProps> = ({
-  userName = 'Bernadette',
+  userName = 'there',
   style,
 }) => {
   const [greeting, setGreeting] = useState(() => getTimeAwareGreeting(userName));

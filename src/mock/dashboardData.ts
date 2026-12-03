@@ -8,6 +8,11 @@ import {
   FriendGroupId,
   MutualFreeWindow,
 } from '../types/dashboard';
+import {
+  formatBestWindowPeopleSummary,
+  formatStandardTime,
+  formatTimeRange,
+} from '../utils/dashboardTime';
 
 export const CURRENT_USER: UserProfile = {
   name: 'Bernadette',
@@ -1087,8 +1092,8 @@ export const SAMPLE_FRIEND_MARIA_DEBORAH: FriendAvailability = {
   relationship: 'DYD Friend',
   initials: 'MD',
   status: 'free',
-  untilTime: '9:00AM',
-  nextActivity: '9:00am B312 Accounting',
+  untilTime: '9:00 AM',
+  nextActivity: '9:00 AM B312 Accounting',
   groups: ['dyd'],
   currentLocation: 'Campus Grounds',
   freeSlots: [
@@ -1107,8 +1112,8 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Maria Sophia Gonzales',
     initials: 'M',
     status: 'free',
-    untilTime: '10:30AM',
-    nextActivity: '3:00pm AL212',
+    untilTime: '10:30 AM',
+    nextActivity: '3:00 PM AL212',
     groups: ['bora', 'courtside'],
     currentLocation: 'University Library 2F',
     freeSlots: [
@@ -1194,8 +1199,8 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Allyna Aranez',
     initials: 'A',
     status: 'free',
-    untilTime: '3:00PM',
-    nextActivity: '6:00pm D314',
+    untilTime: '3:00 PM',
+    nextActivity: '6:00 PM D314',
     groups: ['bora', 'dyd'],
     currentLocation: 'Campus Green Pavilion',
     freeSlots: [
@@ -1269,9 +1274,9 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Noelle Angela Alarma',
     initials: 'N',
     status: 'busy',
-    untilTime: '10:30AM',
+    untilTime: '10:30 AM',
     currentActivity: 'Networking D216',
-    nextActivity: '1:00pm Tech Lab',
+    nextActivity: '1:00 PM Tech Lab',
     groups: ['courtside', 'dyd'],
     currentLocation: 'Networking Lab D216',
     freeSlots: [
@@ -1357,8 +1362,8 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Samantha Lee',
     initials: 'S',
     status: 'free',
-    untilTime: '11:45AM',
-    nextActivity: '1:00pm CS Library',
+    untilTime: '11:45 AM',
+    nextActivity: '1:00 PM CS Library',
     groups: ['bora', 'courtside', 'dyd'],
     freeSlots: [
       { startHour: 9.0, endHour: 11.75 },
@@ -1371,9 +1376,9 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Christian Dave',
     initials: 'C',
     status: 'busy',
-    untilTime: '12:00PM',
+    untilTime: '12:00 PM',
     currentActivity: 'Software Engineering Lecture',
-    nextActivity: '2:00pm Court Side Practice',
+    nextActivity: '2:00 PM Court Side Practice',
     groups: ['courtside'],
     freeSlots: [
       { startHour: 12.0, endHour: 14.0 },
@@ -1386,8 +1391,8 @@ export const SAMPLE_FRIENDS: FriendAvailability[] = [
     name: 'Danielle Rivera',
     initials: 'D',
     status: 'free',
-    untilTime: '1:30PM',
-    nextActivity: '3:00pm Discrete Math',
+    untilTime: '1:30 PM',
+    nextActivity: '3:00 PM Discrete Math',
     groups: ['dyd'],
     freeSlots: [
       { startHour: 8.0, endHour: 13.5 },
@@ -1461,38 +1466,65 @@ export function filterFriendsByGroup(
   if (groupId === 'all') {
     return uniqueFriends;
   }
-  return uniqueFriends.filter((f) => f.groups.includes(groupId as 'bora' | 'courtside' | 'dyd'));
+  return uniqueFriends.filter((f) => f.groups.includes(groupId));
+}
+
+/**
+ * Returns true when the signed-in user has no busy schedule block overlapping [startHour, endHour].
+ */
+export function isUserFreeDuringWindow(
+  userActivities: ScheduleActivity[],
+  startHour: number,
+  endHour: number
+): boolean {
+  return !userActivities.some(
+    (act) => act.isBusy && act.startHour < endHour && act.endHour > startHour
+  );
 }
 
 /**
  * Dynamic calculation of the "Best Window Today" based on mutual free slots
+ * between the signed-in user and computable friends in the selected group.
  */
 export function calculateBestWindow(
   friends: FriendAvailability[],
-  groupId: FriendGroupId
+  groupId: FriendGroupId,
+  userActivities: ScheduleActivity[] = INITIAL_SCHEDULE_ACTIVITIES
 ): BestWindow | null {
-  const activeFriends = filterFriendsByGroup(friends, groupId);
+  const activeFriends = filterFriendsByGroup(friends, groupId).filter(
+    (f) => !f.isPrivate && f.hasSchedule !== false && f.status !== 'unknown'
+  );
   if (activeFriends.length === 0) {
     return null;
   }
 
-  // Common candidate slots throughout the day
+  // Common candidate slots throughout the day (with standardized AM/PM formatting)
   const candidateSlots = [
-    { start: 19.5, end: 21.0, label: '7:30 – 9:00 PM today' },
-    { start: 13.0, end: 14.5, label: '1:00 – 2:30 PM today' },
-    { start: 16.5, end: 18.0, label: '4:30 – 6:00 PM today' },
-    { start: 8.5, end: 10.0, label: '8:30 – 10:00 AM today' },
+    { start: 19.5, end: 21.0, label: formatTimeRange(19.5, 21.0, 'today') },
+    { start: 13.0, end: 14.5, label: formatTimeRange(13.0, 14.5, 'today') },
+    { start: 16.5, end: 18.0, label: formatTimeRange(16.5, 18.0, 'today') },
+    { start: 8.5, end: 10.0, label: formatTimeRange(8.5, 10.0, 'today') },
   ];
 
   let bestCandidate: (typeof candidateSlots)[0] | null = null;
   let maxOverlaps: FriendAvailability[] = [];
 
   for (const slot of candidateSlots) {
-    const overlappingFriends = activeFriends.filter((friend) =>
-      friend.freeSlots?.some(
+    // Verify the signed-in user is also free during this window
+    if (!isUserFreeDuringWindow(userActivities, slot.start, slot.end)) {
+      continue;
+    }
+
+    const overlappingFriends = activeFriends.filter((friend) => {
+      if (friend.schedule && friend.schedule.length > 0) {
+        return !friend.schedule.some(
+          (item) => item.isBusy && item.startHour < slot.end && item.endHour > slot.start
+        );
+      }
+      return friend.freeSlots?.some(
         (fs) => fs.startHour <= slot.start && fs.endHour >= slot.end
-      )
-    );
+      );
+    });
 
     if (overlappingFriends.length > maxOverlaps.length) {
       maxOverlaps = overlappingFriends;
@@ -1504,20 +1536,9 @@ export function calculateBestWindow(
     return null;
   }
 
-  // Format description
-  const totalCount = maxOverlaps.length + 1; // including the user
+  const totalCount = maxOverlaps.length + 1; // including the signed-in user
   const firstName = maxOverlaps[0].name.split(' ')[0];
-  const otherCount = totalCount - 2;
-
-  let description = '';
-  if (totalCount === 2) {
-    description = `You and ${firstName} are both free`;
-  } else if (otherCount === 1) {
-    description = `You, ${firstName}, and 1 other are all free (${totalCount} people)`;
-  } else {
-    description = `You, ${firstName}, and ${otherCount} other are all free (${totalCount} people)`;
-  }
-
+  const description = formatBestWindowPeopleSummary(firstName, maxOverlaps.length);
   const initials = maxOverlaps.map((f) => f.initials.charAt(0).toUpperCase());
 
   return {
@@ -1532,7 +1553,9 @@ export function calculateBestWindow(
 }
 
 export interface TimeSlotTimeline {
-  periodLabel: string; // e.g. "Morning 8:00 AM - 1:00 PM"
+  periodLabel: string; // e.g. "Daytime View"
+  startHour: number;
+  endHour: number;
   timeMarkers: string[];
   segments: Array<{
     label: string;
@@ -1544,32 +1567,49 @@ export interface TimeSlotTimeline {
 
 export const TIMELINE_PERIODS: TimeSlotTimeline[] = [
   {
-    periodLabel: 'Daytime View',
-    timeMarkers: ['8:00AM', '1:00PM', '3:00 PM'],
+    periodLabel: 'Full Day',
+    startHour: 8.0,
+    endHour: 21.0,
+    timeMarkers: ['8:00 AM', '1:00 PM', '3:00 PM'],
     segments: [
-      { label: '8am - 10:30am', isFree: true, durationRatio: 2.5, activityName: 'Free Study Slot' },
-      { label: '10:30am - 1pm', isFree: false, durationRatio: 2.5, activityName: 'Web Systems Class' },
-      { label: '1pm - 2:30pm', isFree: true, durationRatio: 1.5, activityName: 'Lunch & Free Time' },
-      { label: '2:30pm - 4:30pm', isFree: false, durationRatio: 2.0, activityName: 'Database Lab' },
-      { label: '4:30pm - 7:30pm', isFree: true, durationRatio: 3.0, activityName: 'After-class Free Time' },
+      { label: '8:00 AM – 10:30 AM', isFree: true, durationRatio: 2.5, activityName: 'Free Study Slot' },
+      { label: '10:30 AM – 1:00 PM', isFree: false, durationRatio: 2.5, activityName: 'Web Systems Class' },
+      { label: '1:00 PM – 2:30 PM', isFree: true, durationRatio: 1.5, activityName: 'Lunch & Free Time' },
+      { label: '2:30 PM – 4:30 PM', isFree: false, durationRatio: 2.0, activityName: 'Database Lab' },
+      { label: '4:30 PM – 7:30 PM', isFree: true, durationRatio: 3.0, activityName: 'After-class Free Time' },
     ],
   },
   {
     periodLabel: 'Morning Window',
-    timeMarkers: ['7:00AM', '9:30AM', '12:00PM'],
+    startHour: 8.0,
+    endHour: 12.0,
+    timeMarkers: ['8:00 AM', '10:00 AM', '12:00 PM'],
     segments: [
-      { label: '7am - 9am', isFree: true, durationRatio: 2.0, activityName: 'Early Morning Prep' },
-      { label: '9am - 11am', isFree: false, durationRatio: 2.0, activityName: 'Lecture Hall 1' },
-      { label: '11am - 12pm', isFree: true, durationRatio: 1.0, activityName: 'Campus Free' },
+      { label: '8:00 AM – 9:30 AM', isFree: true, durationRatio: 1.5, activityName: 'Early Morning Prep' },
+      { label: '9:30 AM – 11:00 AM', isFree: false, durationRatio: 1.5, activityName: 'Lecture Hall 1' },
+      { label: '11:00 AM – 12:00 PM', isFree: true, durationRatio: 1.0, activityName: 'Campus Free' },
+    ],
+  },
+  {
+    periodLabel: 'Afternoon Window',
+    startHour: 12.0,
+    endHour: 17.0,
+    timeMarkers: ['12:00 PM', '2:30 PM', '5:00 PM'],
+    segments: [
+      { label: '12:00 PM – 1:30 PM', isFree: true, durationRatio: 1.5, activityName: 'Lunch & Commons' },
+      { label: '1:30 PM – 3:30 PM', isFree: false, durationRatio: 2.0, activityName: 'Afternoon Class' },
+      { label: '3:30 PM – 5:00 PM', isFree: true, durationRatio: 1.5, activityName: 'Study Break' },
     ],
   },
   {
     periodLabel: 'Evening & Night',
-    timeMarkers: ['5:00PM', '7:30PM', '9:30 PM'],
+    startHour: 17.0,
+    endHour: 21.0,
+    timeMarkers: ['5:00 PM', '7:00 PM', '9:00 PM'],
     segments: [
-      { label: '5pm - 6:30pm', isFree: true, durationRatio: 1.5, activityName: 'Gym / Sports' },
-      { label: '6:30pm - 7:30pm', isFree: false, durationRatio: 1.0, activityName: 'Dinner' },
-      { label: '7:30pm - 9:30pm', isFree: true, durationRatio: 2.0, activityName: 'Prime Overlap Window' },
+      { label: '5:00 PM – 6:30 PM', isFree: true, durationRatio: 1.5, activityName: 'Gym / Sports' },
+      { label: '6:30 PM – 7:30 PM', isFree: false, durationRatio: 1.0, activityName: 'Dinner' },
+      { label: '7:30 PM – 9:00 PM', isFree: true, durationRatio: 1.5, activityName: 'Prime Overlap Window' },
     ],
   },
 ];
@@ -1578,13 +1618,7 @@ export const TIMELINE_PERIODS: TimeSlotTimeline[] = [
  * Format 24-hr decimal hour (e.g. 10.5) to "10:30 AM"
  */
 export function formatDecimalHourToTime(decimalHour: number): string {
-  const totalMinutes = Math.round(decimalHour * 60);
-  const hours24 = Math.floor(totalMinutes / 60);
-  const mins = totalMinutes % 60;
-  const period = hours24 >= 12 ? 'PM' : 'AM';
-  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
-  const formattedMinutes = mins < 10 ? `0${mins}` : `${mins}`;
-  return `${hours12}:${formattedMinutes} ${period}`;
+  return formatStandardTime(decimalHour);
 }
 
 /**

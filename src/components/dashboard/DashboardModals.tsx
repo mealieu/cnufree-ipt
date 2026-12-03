@@ -1,109 +1,24 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   Modal,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
+  Platform,
+  Share,
 } from 'react-native';
-import { FriendAvailability, ScheduleActivity, BestWindow } from '../../types/dashboard';
+import { FriendAvailability, BestWindow } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
+import {
+  formatStandardTime,
+  normalizeEmbeddedTimes,
+} from '../../utils/dashboardTime';
 
-// ================= FULL DAY SCHEDULE MODAL =================
-interface FullDayScheduleModalProps {
-  visible: boolean;
-  onClose: () => void;
-  activities: ScheduleActivity[];
-  dateString: string;
-}
-
-export const FullDayScheduleModal: React.FC<FullDayScheduleModalProps> = ({
-  visible,
-  onClose,
-  activities,
-  dateString,
-}) => {
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <View style={modalStyles.overlay}>
-        <View style={modalStyles.sheetContainer}>
-          <View style={modalStyles.dragIndicator} />
-
-          <View style={modalStyles.headerRow}>
-            <View>
-              <Text style={modalStyles.sheetTitle}>Today’s Schedule</Text>
-              <Text style={modalStyles.sheetSubtitle}>{dateString}</Text>
-            </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={modalStyles.closeButton}
-              activeOpacity={0.7}
-            >
-              <Text style={modalStyles.closeButtonText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView style={modalStyles.modalScroll}>
-            {activities.map((act) => (
-              <View
-                key={act.id}
-                style={[
-                  modalStyles.scheduleItem,
-                  act.isBusy ? modalStyles.scheduleItemBusy : modalStyles.scheduleItemFree,
-                ]}
-              >
-                <View style={modalStyles.itemTimeCol}>
-                  <Text style={modalStyles.timeText}>{act.startTime}</Text>
-                  <Text style={modalStyles.timeEndText}>{act.endTime}</Text>
-                </View>
-
-                <View style={modalStyles.itemDivider} />
-
-                <View style={modalStyles.itemDetailCol}>
-                  <Text style={modalStyles.itemTitle}>{act.title}</Text>
-                  {act.room && (
-                    <Text style={modalStyles.itemRoom}>📍 Room: {act.room}</Text>
-                  )}
-                  <View
-                    style={[
-                      modalStyles.statusBadgeMini,
-                      act.isBusy ? modalStyles.badgeBusyMini : modalStyles.badgeVacantMini,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        modalStyles.badgeTextMini,
-                        act.isBusy ? modalStyles.textBusyMini : modalStyles.textVacantMini,
-                      ]}
-                    >
-                      {act.isBusy ? 'Busy • Class/Commitment' : 'Free • Open Time'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-
-          <TouchableOpacity
-            style={modalStyles.primarySheetButton}
-            onPress={onClose}
-            activeOpacity={0.8}
-          >
-            <Text style={modalStyles.primarySheetButtonText}>Done</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-};
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ================= FRIEND DETAIL MODAL =================
 interface FriendDetailModalProps {
@@ -119,9 +34,55 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onClose,
   onCompareTimetable,
 }) => {
+  const [pingSent, setPingSent] = useState(false);
+
+  // Reset in-modal ping confirmation whenever modal closes or target friend changes
+  useEffect(() => {
+    if (!visible) {
+      setPingSent(false);
+    }
+  }, [visible, friend?.id]);
+
   if (!friend) return null;
 
-  const isFree = friend.status === 'free';
+  const isPrivate = friend.isPrivate === true || friend.canViewSchedule === false;
+  const hasMissingSchedule =
+    !isPrivate && (friend.hasSchedule === false || friend.hasMissingSchedule === true);
+  const isUnknown =
+    isPrivate ||
+    hasMissingSchedule ||
+    friend.status === 'unknown' ||
+    (friend.status !== 'free' && friend.status !== 'busy');
+  const isFree = !isUnknown && friend.status === 'free';
+  const isBusy = !isUnknown && friend.status === 'busy';
+
+  const formattedUntil =
+    !isUnknown && friend.untilTime ? formatStandardTime(friend.untilTime).trim() : '';
+  const formattedCurrent = friend.currentActivity
+    ? normalizeEmbeddedTimes(friend.currentActivity)
+    : '';
+  const formattedNext = friend.nextActivity
+    ? normalizeEmbeddedTimes(friend.nextActivity)
+    : '';
+
+  const displayGroups =
+    friend.groupLabels && friend.groupLabels.length > 0
+      ? friend.groupLabels
+      : friend.groups.filter((g) => !UUID_REGEX.test(g)).map((g) => g.toUpperCase());
+
+  const statusBadgeText = isPrivate
+    ? '🔒 PRIVATE SCHEDULE'
+    : hasMissingSchedule
+      ? '○ NO SCHEDULE SHARED'
+      : isUnknown
+        ? '○ STATUS UNKNOWN'
+        : isFree
+          ? '● VACANT NOW'
+          : '■ CURRENTLY OCCUPIED';
+
+  const handleSendPing = () => {
+    setPingSent(true);
+  };
 
   return (
     <Modal
@@ -135,12 +96,16 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           <View style={modalStyles.dragIndicator} />
 
           <View style={modalStyles.headerRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={modalStyles.personHeaderLeft}>
               <UserAvatarSilhouette size={48} color="#758A78" />
-              <View style={{ marginLeft: 12 }}>
+              <View style={modalStyles.personHeaderText}>
                 <Text style={modalStyles.sheetTitle}>{friend.name}</Text>
                 <Text style={modalStyles.sheetSubtitle}>
-                  Groups: {friend.groups.map((g) => g.toUpperCase()).join(' • ')}
+                  {displayGroups.length > 0
+                    ? `Groups: ${displayGroups.join(' • ')}`
+                    : friend.username
+                      ? `@${friend.username.replace(/^@/, '')}`
+                      : 'Connected Friend'}
                 </Text>
               </View>
             </View>
@@ -148,6 +113,8 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
               onPress={onClose}
               style={modalStyles.closeButton}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Close friend details"
             >
               <Text style={modalStyles.closeButtonText}>✕</Text>
             </TouchableOpacity>
@@ -158,38 +125,60 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
               <View
                 style={[
                   modalStyles.statusBadgeMini,
-                  isFree ? modalStyles.badgeVacantMini : modalStyles.badgeBusyMini,
+                  isFree && modalStyles.badgeVacantMini,
+                  isBusy && modalStyles.badgeBusyMini,
+                  isUnknown && modalStyles.badgeUnknownMini,
                 ]}
               >
                 <Text
                   style={[
                     modalStyles.badgeTextMini,
-                    isFree ? modalStyles.textVacantMini : modalStyles.textBusyMini,
+                    isFree && modalStyles.textVacantMini,
+                    isBusy && modalStyles.textBusyMini,
+                    isUnknown && modalStyles.textUnknownMini,
                   ]}
                 >
-                  {isFree ? '● VACANT NOW' : '■ CURRENTLY BUSY'}
+                  {statusBadgeText}
                 </Text>
               </View>
-              <Text style={modalStyles.untilText}>
-                Until {friend.untilTime}
-              </Text>
+
+              {formattedUntil.length > 0 && (
+                <Text style={modalStyles.untilText}>Until {formattedUntil}</Text>
+              )}
             </View>
 
-            {friend.currentActivity && (
+            {isPrivate && (
+              <View style={modalStyles.privacyInfoBox}>
+                <Text style={modalStyles.privacyInfoText}>
+                  {friend.privacyNotice ||
+                    "This friend's schedule visibility is set to private, so individual class blocks cannot be viewed or compared."}
+                </Text>
+              </View>
+            )}
+
+            {hasMissingSchedule && (
+              <View style={modalStyles.privacyInfoBox}>
+                <Text style={modalStyles.privacyInfoText}>
+                  {friend.name.split(' ')[0]} has not added any schedule entries yet.
+                </Text>
+              </View>
+            )}
+
+            {!isPrivate && formattedCurrent.length > 0 && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Current Activity</Text>
-                <Text style={modalStyles.infoValue}>{friend.currentActivity}</Text>
+                <Text style={modalStyles.infoValue}>{formattedCurrent}</Text>
               </View>
             )}
 
-            {friend.nextActivity && (
+            {!isPrivate && formattedNext.length > 0 && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Next Scheduled Slot</Text>
-                <Text style={modalStyles.infoValue}>{friend.nextActivity}</Text>
+                <Text style={modalStyles.infoValue}>{formattedNext}</Text>
               </View>
             )}
 
-            {friend.scheduleNotes && (
+            {!isPrivate && friend.scheduleNotes && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Note</Text>
                 <Text style={modalStyles.infoValue}>{friend.scheduleNotes}</Text>
@@ -197,24 +186,43 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             )}
           </View>
 
+          {pingSent && (
+            <View style={modalStyles.feedbackBanner}>
+              <Text style={modalStyles.feedbackBannerText}>
+                ✓ Availability ping sent to {friend.name.split(' ')[0]}! They’ll see that you’re looking to catch up.
+              </Text>
+            </View>
+          )}
+
           <View style={modalStyles.actionButtonsRow}>
-            <TouchableOpacity
-              style={modalStyles.secondaryButton}
-              onPress={() => {
-                onClose();
-                onCompareTimetable?.(friend);
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={modalStyles.secondaryButtonText}>Compare Schedules</Text>
-            </TouchableOpacity>
+            {!isPrivate && (
+              <TouchableOpacity
+                style={modalStyles.secondaryButton}
+                onPress={() => {
+                  onClose();
+                  onCompareTimetable?.(friend);
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Compare schedules with ${friend.name}`}
+              >
+                <Text style={modalStyles.secondaryButtonText}>Compare Schedules</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
-              style={modalStyles.primaryActionButton}
-              onPress={onClose}
+              style={[
+                modalStyles.primaryActionButton,
+                pingSent && modalStyles.primaryActionButtonSent,
+              ]}
+              onPress={pingSent ? onClose : handleSendPing}
               activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={pingSent ? 'Done' : `Send availability ping to ${friend.name}`}
             >
-              <Text style={modalStyles.primaryActionButtonText}>Send Ping</Text>
+              <Text style={modalStyles.primaryActionButtonText}>
+                {pingSent ? 'Done' : 'Send Ping'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -228,14 +236,49 @@ interface BestWindowModalProps {
   bestWindow: BestWindow | null;
   visible: boolean;
   onClose: () => void;
+  onOpenSharedSchedule?: (window: BestWindow) => void;
 }
 
 export const BestWindowModal: React.FC<BestWindowModalProps> = ({
   bestWindow,
   visible,
   onClose,
+  onOpenSharedSchedule,
 }) => {
+  const [proposalStatus, setProposalStatus] = useState<'idle' | 'copied' | 'shared'>('idle');
+
+  useEffect(() => {
+    if (!visible) {
+      setProposalStatus('idle');
+    }
+  }, [visible, bestWindow?.timeRange]);
+
   if (!bestWindow) return null;
+
+  const formattedRange = normalizeEmbeddedTimes(bestWindow.timeRange);
+
+  const handlePropose = async () => {
+    const summaryText = `Hey! Let's meet up during ${formattedRange} (${bestWindow.description}). Suggested plan: ${bestWindow.suggestedActivity}`;
+
+    if (Platform.OS === 'web') {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(summaryText);
+        }
+      } catch {
+        // Ignore clipboard permission errors and still show proposal summary feedback
+      }
+      setProposalStatus('copied');
+      return;
+    }
+
+    try {
+      await Share.share({ message: summaryText });
+      setProposalStatus('shared');
+    } catch {
+      setProposalStatus('shared');
+    }
+  };
 
   return (
     <Modal
@@ -249,14 +292,16 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
           <View style={modalStyles.dragIndicator} />
 
           <View style={modalStyles.headerRow}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={modalStyles.sheetEyebrow}>RECOMMENDED WINDOW</Text>
-              <Text style={modalStyles.sheetTitle}>{bestWindow.timeRange}</Text>
+              <Text style={modalStyles.sheetTitle}>{formattedRange}</Text>
             </View>
             <TouchableOpacity
               onPress={onClose}
               style={modalStyles.closeButton}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Close recommended window modal"
             >
               <Text style={modalStyles.closeButtonText}>✕</Text>
             </TouchableOpacity>
@@ -278,13 +323,44 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
             </View>
           </View>
 
-          <TouchableOpacity
-            style={modalStyles.primarySheetButton}
-            onPress={onClose}
-            activeOpacity={0.8}
-          >
-            <Text style={modalStyles.primarySheetButtonText}>Propose to Friends</Text>
-          </TouchableOpacity>
+          {proposalStatus !== 'idle' && (
+            <View style={modalStyles.feedbackBanner}>
+              <Text style={modalStyles.feedbackBannerText}>
+                {proposalStatus === 'copied'
+                  ? `✓ Proposal copied (${formattedRange})! Paste it in chat or open the Shared Calendar below.`
+                  : `✓ Proposal ready for ${formattedRange}!`}
+              </Text>
+            </View>
+          )}
+
+          <View style={modalStyles.actionButtonsRow}>
+            {onOpenSharedSchedule && (
+              <TouchableOpacity
+                style={modalStyles.secondaryButton}
+                onPress={() => {
+                  onClose();
+                  onOpenSharedSchedule(bestWindow);
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Open Shared Schedule calendar"
+              >
+                <Text style={modalStyles.secondaryButtonText}>Open Shared Tab</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={modalStyles.primaryActionButton}
+              onPress={handlePropose}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Propose best window to friends"
+            >
+              <Text style={modalStyles.primaryActionButtonText}>
+                {proposalStatus === 'idle' ? 'Propose to Friends' : 'Copy Proposal Again'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     </Modal>
@@ -304,7 +380,7 @@ const modalStyles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 30,
-    maxHeight: '82%',
+    maxHeight: '84%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.2,
@@ -324,6 +400,16 @@ const modalStyles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 16,
+  },
+  personHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    paddingRight: 10,
+  },
+  personHeaderText: {
+    marginLeft: 12,
+    flex: 1,
   },
   sheetEyebrow: {
     fontFamily: FONTS.bold,
@@ -355,64 +441,10 @@ const modalStyles = StyleSheet.create({
     fontSize: 14,
     color: '#26382C',
   },
-  modalScroll: {
-    maxHeight: 380,
-    marginBottom: 16,
-  },
-  scheduleItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
-    borderWidth: 1,
-  },
-  scheduleItemFree: {
-    backgroundColor: '#E8F5ED',
-    borderColor: '#78CBA0',
-  },
-  scheduleItemBusy: {
-    backgroundColor: '#F3E4E4',
-    borderColor: '#EAA6A6',
-  },
-  itemTimeCol: {
-    width: 72,
-  },
-  timeText: {
-    fontFamily: FONTS.bold,
-    fontSize: 12.5,
-    color: '#162319',
-  },
-  timeEndText: {
-    fontFamily: FONTS.regular,
-    fontSize: 11,
-    color: '#425747',
-  },
-  itemDivider: {
-    width: 1,
-    height: '80%',
-    backgroundColor: 'rgba(35, 50, 38, 0.15)',
-    marginHorizontal: 10,
-  },
-  itemDetailCol: {
-    flex: 1,
-  },
-  itemTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 13.5,
-    color: '#101912',
-    marginBottom: 2,
-  },
-  itemRoom: {
-    fontFamily: FONTS.medium,
-    fontSize: 11.5,
-    color: '#3A4E3F',
-    marginBottom: 4,
-  },
   statusBadgeMini: {
     borderRadius: 8,
-    paddingVertical: 2,
-    paddingHorizontal: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 9,
     alignSelf: 'flex-start',
   },
   badgeVacantMini: {
@@ -425,6 +457,11 @@ const modalStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.busyBadgeBorder,
   },
+  badgeUnknownMini: {
+    backgroundColor: '#E2E8DE',
+    borderWidth: 1,
+    borderColor: '#97A89B',
+  },
   badgeTextMini: {
     fontFamily: FONTS.bold,
     fontSize: 10,
@@ -435,11 +472,14 @@ const modalStyles = StyleSheet.create({
   textBusyMini: {
     color: COLORS.busyBadgeText,
   },
+  textUnknownMini: {
+    color: '#3B4E3E',
+  },
   detailCard: {
     backgroundColor: COLORS.sageCardBg,
     borderRadius: 16,
     padding: 16,
-    marginBottom: 18,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: COLORS.sageCardBorder,
   },
@@ -447,12 +487,26 @@ const modalStyles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   untilText: {
     fontFamily: FONTS.bold,
     fontSize: 13,
     color: '#131F16',
+  },
+  privacyInfoBox: {
+    marginTop: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.45)',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(35, 50, 38, 0.14)',
+  },
+  privacyInfoText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: '#243629',
+    lineHeight: 18,
   },
   infoBlock: {
     marginTop: 10,
@@ -470,6 +524,21 @@ const modalStyles = StyleSheet.create({
     color: '#0E1711',
     marginTop: 2,
   },
+  feedbackBanner: {
+    backgroundColor: '#DFEFE3',
+    borderWidth: 1,
+    borderColor: '#5B9A6D',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
+  feedbackBannerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#173A22',
+    lineHeight: 17,
+  },
   actionButtonsRow: {
     flexDirection: 'row',
     gap: 10,
@@ -481,36 +550,33 @@ const modalStyles = StyleSheet.create({
     borderColor: '#38533F',
     borderRadius: 12,
     paddingVertical: 12,
+    paddingHorizontal: 10,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   secondaryButtonText: {
     fontFamily: FONTS.bold,
     fontSize: 13,
     color: '#182C1E',
+    textAlign: 'center',
   },
   primaryActionButton: {
     flex: 1,
     backgroundColor: COLORS.darkGreen,
     borderRadius: 12,
     paddingVertical: 12,
+    paddingHorizontal: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryActionButtonSent: {
+    backgroundColor: '#38533F',
   },
   primaryActionButtonText: {
     fontFamily: FONTS.bold,
     fontSize: 13,
     color: COLORS.white,
-  },
-  primarySheetButton: {
-    backgroundColor: COLORS.darkGreen,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  primarySheetButtonText: {
-    fontFamily: FONTS.bold,
-    fontSize: 15,
-    color: COLORS.white,
+    textAlign: 'center',
   },
   windowHeadline: {
     fontFamily: FONTS.bold,

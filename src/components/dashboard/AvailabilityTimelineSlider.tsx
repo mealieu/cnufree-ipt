@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,16 +8,133 @@ import {
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { TIMELINE_PERIODS, TimeSlotTimeline } from '../../mock/dashboardData';
+import { FriendAvailability } from '../../types/dashboard';
+import { formatTimeRange } from '../../utils/dashboardTime';
 
 interface AvailabilityTimelineSliderProps {
+  friends?: FriendAvailability[];
   onPeriodChange?: (period: TimeSlotTimeline) => void;
 }
 
+interface DensitySegment {
+  id: string;
+  duration: number;
+  freeCount: number;
+  totalComputable: number;
+  color: string;
+}
+
+function getDensityColor(freeCount: number, totalComputable: number): string {
+  if (totalComputable === 0) {
+    return '#D5DFD0';
+  }
+  const ratio = freeCount / totalComputable;
+  if (ratio <= 0) {
+    return '#E6B8B8'; // 0% free (all occupied)
+  }
+  if (ratio < 0.5) {
+    return '#C8EFD3'; // <50% free
+  }
+  if (ratio < 1) {
+    return '#84DAA0'; // 50%–99% free
+  }
+  return '#4BBF73'; // 100% free
+}
+
+function isFriendFreeInSlice(
+  friend: FriendAvailability,
+  sliceStart: number,
+  sliceEnd: number
+): boolean {
+  if (friend.schedule && friend.schedule.length > 0) {
+    return !friend.schedule.some(
+      (item) => item.isBusy && item.startHour < sliceEnd && item.endHour > sliceStart
+    );
+  }
+  if (friend.freeSlots && friend.freeSlots.length > 0) {
+    return friend.freeSlots.some(
+      (slot) => slot.startHour <= sliceStart && slot.endHour >= sliceEnd
+    );
+  }
+  return friend.status === 'free';
+}
+
 export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProps> = ({
+  friends = [],
   onPeriodChange,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
-  const currentPeriod = TIMELINE_PERIODS[currentIndex];
+  const currentPeriod = TIMELINE_PERIODS[currentIndex] || TIMELINE_PERIODS[0];
+
+  const computableFriends = useMemo(
+    () =>
+      friends.filter(
+        (f) =>
+          !f.isPrivate &&
+          f.canViewSchedule !== false &&
+          f.hasSchedule !== false &&
+          f.status !== 'unknown'
+      ),
+    [friends]
+  );
+
+  // Dynamically compute availability density segments across [startHour, endHour]
+  const { densitySegments, peakFreeCount } = useMemo(() => {
+    const start = currentPeriod.startHour;
+    const end = currentPeriod.endHour;
+    const step = 0.5; // 30-minute resolution
+    const totalComputable = computableFriends.length;
+
+    if (end <= start) {
+      return {
+        densitySegments: [
+          {
+            id: 'empty',
+            duration: 1,
+            freeCount: 0,
+            totalComputable: 0,
+            color: '#D5DFD0',
+          },
+        ],
+        peakFreeCount: 0,
+      };
+    }
+
+    const rawSlices: Array<{ duration: number; freeCount: number }> = [];
+    let peak = 0;
+
+    for (let h = start; h < end; h += step) {
+      const sliceEnd = Math.min(end, h + step);
+      const freeCount =
+        totalComputable === 0
+          ? 0
+          : computableFriends.filter((f) => isFriendFreeInSlice(f, h, sliceEnd)).length;
+
+      if (freeCount > peak) {
+        peak = freeCount;
+      }
+      rawSlices.push({ duration: sliceEnd - h, freeCount });
+    }
+
+    // Merge contiguous slices with identical freeCount for smooth proportional bars
+    const merged: DensitySegment[] = [];
+    rawSlices.forEach((slice, idx) => {
+      const last = merged[merged.length - 1];
+      if (last && last.freeCount === slice.freeCount) {
+        last.duration += slice.duration;
+      } else {
+        merged.push({
+          id: `${currentPeriod.periodLabel}-${idx}`,
+          duration: slice.duration,
+          freeCount: slice.freeCount,
+          totalComputable,
+          color: getDensityColor(slice.freeCount, totalComputable),
+        });
+      }
+    });
+
+    return { densitySegments: merged, peakFreeCount: peak };
+  }, [computableFriends, currentPeriod]);
 
   const handlePrev = () => {
     const nextIdx = currentIndex === 0 ? TIMELINE_PERIODS.length - 1 : currentIndex - 1;
@@ -31,8 +148,22 @@ export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProp
     onPeriodChange?.(TIMELINE_PERIODS[nextIdx]);
   };
 
+  const rangeLabel = formatTimeRange(currentPeriod.startHour, currentPeriod.endHour);
+  const summaryLabel =
+    computableFriends.length === 0
+      ? 'No shared schedules'
+      : `Peak: ${peakFreeCount}/${computableFriends.length} free`;
+
   return (
     <View style={styles.wrapper}>
+      {/* Active Window Label & Density Summary */}
+      <View style={styles.metaRow}>
+        <Text style={styles.periodTitle}>
+          {currentPeriod.periodLabel} · {rangeLabel}
+        </Text>
+        <Text style={styles.densityMeta}>{summaryLabel}</Text>
+      </View>
+
       <View style={styles.container}>
         {/* Left Arrow Button */}
         <TouchableOpacity
@@ -45,15 +176,22 @@ export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProp
           <Text style={styles.arrowText}>‹</Text>
         </TouchableOpacity>
 
-        {/* Timeline Bar Track */}
+        {/* Dynamic Availability Density Track */}
         <View style={styles.track}>
           <View style={styles.trackFillContainer}>
-            {/* Smooth segmented indicators showing friend availability density */}
-            <View style={[styles.densitySegment, { flex: 1.5, backgroundColor: '#B8E7C5' }]} />
-            <View style={[styles.densitySegment, { flex: 3.5, backgroundColor: '#75D895' }]} />
-            <View style={[styles.densitySegment, { flex: 2.0, backgroundColor: '#9FE1B4' }]} />
-            <View style={[styles.densitySegment, { flex: 3.0, backgroundColor: '#58C97E' }]} />
-            <View style={[styles.densitySegment, { flex: 1.0, backgroundColor: '#C8EFD3' }]} />
+            {densitySegments.map((seg, idx) => (
+              <View
+                key={seg.id}
+                style={[
+                  styles.densitySegment,
+                  {
+                    flex: seg.duration,
+                    backgroundColor: seg.color,
+                  },
+                  idx > 0 && styles.segmentDivider,
+                ]}
+              />
+            ))}
           </View>
         </View>
 
@@ -77,6 +215,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     marginVertical: 4,
   },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    marginBottom: 5,
+  },
+  periodTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.textDark,
+    letterSpacing: 0.1,
+  },
+  densityMeta: {
+    fontFamily: FONTS.medium,
+    fontSize: 11,
+    color: COLORS.textSubtle,
+  },
   container: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -89,8 +245,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   arrowButton: {
-    width: 24,
-    height: 24,
+    width: 26,
+    height: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -117,5 +273,9 @@ const styles = StyleSheet.create({
   },
   densitySegment: {
     height: '100%',
+  },
+  segmentDivider: {
+    borderLeftWidth: 0.5,
+    borderLeftColor: 'rgba(35, 50, 38, 0.12)',
   },
 });

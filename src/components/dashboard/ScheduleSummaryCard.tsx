@@ -1,49 +1,109 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { ScheduleActivity } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
+import {
+  DEFAULT_TIMELINE_MARKERS,
+  formatStandardTime,
+  parseTimeToDecimalHour,
+} from '../../utils/dashboardTime';
 
 interface ScheduleSummaryCardProps {
   activities: ScheduleActivity[];
   onViewFullDay: () => void;
   timeMarkers?: string[];
-  onToggleEmptyDemo?: () => void;
-  isEmptyDemoActive?: boolean;
+  windowStartHour?: number;
+  windowEndHour?: number;
+  isLoading?: boolean;
 }
 
 export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
   activities,
   onViewFullDay,
-  timeMarkers = ['8:00AM', '1:00PM', '3:00 PM'],
-  onToggleEmptyDemo,
-  isEmptyDemoActive = false,
+  timeMarkers,
+  windowStartHour = 8.0,
+  windowEndHour = 21.0,
+  isLoading = false,
 }) => {
   const [selectedActivity, setSelectedActivity] = useState<ScheduleActivity | null>(null);
 
-  const hasActivities = activities && activities.length > 0 && !isEmptyDemoActive;
+  const dayStartHour = windowStartHour;
+  const dayEndHour = windowEndHour > windowStartHour ? windowEndHour : 21.0;
+  const totalHours = dayEndHour - dayStartHour;
+
+  // Slice activities to the active timeline window so segments align with timeMarkers
+  const visibleActivities = useMemo(() => {
+    if (!Array.isArray(activities) || activities.length === 0) {
+      return [];
+    }
+    return activities
+      .filter((a) => a.endHour > dayStartHour && a.startHour < dayEndHour)
+      .map((a) => {
+        const clampedStart = Math.max(dayStartHour, a.startHour);
+        const clampedEnd = Math.min(dayEndHour, a.endHour);
+        return {
+          ...a,
+          startHour: clampedStart,
+          endHour: clampedEnd,
+          startTime: formatStandardTime(a.startTime),
+          endTime: formatStandardTime(a.endTime),
+        };
+      });
+  }, [activities, dayStartHour, dayEndHour]);
+
+  // Clear selected segment if it falls outside a newly selected timeline window
+  useEffect(() => {
+    if (
+      selectedActivity &&
+      !visibleActivities.some((item) => item.id === selectedActivity.id)
+    ) {
+      setSelectedActivity(null);
+    }
+  }, [selectedActivity, visibleActivities]);
+
+  const hasActivities = visibleActivities.length > 0;
+
+  // Render incoming timeMarkers prop, falling back to standardized defaults only when omitted
+  const axisMarkers = useMemo(() => {
+    const rawMarkers =
+      Array.isArray(timeMarkers) && timeMarkers.length > 0
+        ? timeMarkers
+        : DEFAULT_TIMELINE_MARKERS;
+
+    const count = rawMarkers.length;
+    return rawMarkers.map((rawLabel, idx) => {
+      const label = formatStandardTime(rawLabel) || rawLabel;
+      const parsedHour = parseTimeToDecimalHour(label);
+
+      let rawPercent: number;
+      if (
+        parsedHour !== null &&
+        parsedHour >= dayStartHour &&
+        parsedHour <= dayEndHour &&
+        totalHours > 0
+      ) {
+        rawPercent = ((parsedHour - dayStartHour) / totalHours) * 100;
+      } else {
+        rawPercent = count > 1 ? (idx / (count - 1)) * 84 + 2 : 2;
+      }
+
+      // Clamp within card width and prevent adjacent label collisions
+      const clampedLeft = Math.max(2, Math.min(rawPercent, 84));
+      return { label, leftPercent: clampedLeft };
+    });
+  }, [timeMarkers, dayStartHour, dayEndHour, totalHours]);
 
   const handleSegmentPress = (activity: ScheduleActivity) => {
     setSelectedActivity((prev) => (prev?.id === activity.id ? null : activity));
   };
-
-  // Day timeline range (8:00 AM to 9:00 PM = 13 total hours)
-  const dayStartHour = 8.0;
-  const dayEndHour = 21.0;
-  const totalHours = dayEndHour - dayStartHour;
-
-  // Axis markers with exact hour offsets matching the UI mockup
-  const axisMarkers = [
-    { label: '8:00AM', hour: 8.0 },
-    { label: '1:00PM', hour: 13.0 },
-    { label: '3:00 PM', hour: 15.0 },
-  ];
 
   return (
     <View style={styles.card}>
@@ -62,12 +122,17 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
         </TouchableOpacity>
       </View>
 
-      {hasActivities ? (
+      {isLoading ? (
+        <View style={styles.loadingBox}>
+          <ActivityIndicator size="small" color={COLORS.scheduleGreenText} />
+          <Text style={styles.loadingText}>Loading today's schedule...</Text>
+        </View>
+      ) : hasActivities ? (
         <View style={styles.timelineContainer}>
           {/* Segmented Timeline Bar */}
           <View style={styles.timelineBar}>
-            {activities.map((activity, index) => {
-              const duration = Math.max(0.5, activity.endHour - activity.startHour);
+            {visibleActivities.map((activity, index) => {
+              const duration = Math.max(0.25, activity.endHour - activity.startHour);
               const isSelected = selectedActivity?.id === activity.id;
 
               return (
@@ -79,7 +144,7 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
                     activity.isBusy ? styles.segmentOccupied : styles.segmentFree,
                     isSelected && styles.segmentSelected,
                     index === 0 && styles.firstSegment,
-                    index === activities.length - 1 && styles.lastSegment,
+                    index === visibleActivities.length - 1 && styles.lastSegment,
                   ]}
                   onPress={() => handleSegmentPress(activity)}
                   activeOpacity={0.8}
@@ -92,20 +157,17 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
 
           {/* Time Labels Axis Alignment */}
           <View style={styles.timeMarkersRow}>
-            {axisMarkers.map((marker, idx) => {
-              const leftPercent = ((marker.hour - dayStartHour) / totalHours) * 100;
-              return (
-                <View
-                  key={idx}
-                  style={[
-                    styles.markerPositionWrapper,
-                    { left: `${Math.max(2, Math.min(leftPercent, 88))}%` },
-                  ]}
-                >
-                  <Text style={styles.markerText}>{marker.label}</Text>
-                </View>
-              );
-            })}
+            {axisMarkers.map((marker, idx) => (
+              <View
+                key={`${marker.label}-${idx}`}
+                style={[
+                  styles.markerPositionWrapper,
+                  { left: `${marker.leftPercent}%` },
+                ]}
+              >
+                <Text style={styles.markerText}>{marker.label}</Text>
+              </View>
+            ))}
           </View>
 
           {/* Interactive Inspection Tooltip Popover */}
@@ -129,7 +191,8 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
                 </View>
 
                 <Text style={styles.tooltipTime}>
-                  🕒 {selectedActivity.startTime} – {selectedActivity.endTime}
+                  🕒 {formatStandardTime(selectedActivity.startTime)} –{' '}
+                  {formatStandardTime(selectedActivity.endTime)}
                 </Text>
 
                 <TouchableOpacity
@@ -148,48 +211,32 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
             </View>
           )}
 
-          {/* Segment Tap Helper & Demo Empty State Switcher */}
+          {/* Segment Tap Helper */}
           <View style={styles.footerRow}>
             <Text style={styles.helperText}>
               💡 Tap any segment above to inspect activity & room
             </Text>
-
-            {onToggleEmptyDemo && (
-              <TouchableOpacity
-                onPress={onToggleEmptyDemo}
-                style={styles.demoPill}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.demoPillText}>
-                  {isEmptyDemoActive ? 'Show Normal' : 'Test Empty'}
-                </Text>
-              </TouchableOpacity>
-            )}
           </View>
         </View>
       ) : (
-        /* Empty State for days with no scheduled activities */
+        /* Empty State strictly when today's live schedule has zero activities */
         <View style={styles.emptyContainer}>
-          {/* All-Day Free Segmented Bar */}
           <View style={styles.timelineBar}>
             <View style={[styles.segment, styles.segmentFree, { flex: 1 }]} />
           </View>
 
           <View style={styles.timeMarkersRow}>
-            {axisMarkers.map((marker, idx) => {
-              const leftPercent = ((marker.hour - dayStartHour) / totalHours) * 100;
-              return (
-                <View
-                  key={idx}
-                  style={[
-                    styles.markerPositionWrapper,
-                    { left: `${Math.max(2, Math.min(leftPercent, 88))}%` },
-                  ]}
-                >
-                  <Text style={styles.markerText}>{marker.label}</Text>
-                </View>
-              );
-            })}
+            {axisMarkers.map((marker, idx) => (
+              <View
+                key={`${marker.label}-${idx}`}
+                style={[
+                  styles.markerPositionWrapper,
+                  { left: `${marker.leftPercent}%` },
+                ]}
+              >
+                <Text style={styles.markerText}>{marker.label}</Text>
+              </View>
+            ))}
           </View>
 
           <View style={styles.emptyNoticeBox}>
@@ -197,16 +244,6 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
             <Text style={styles.emptySubtext}>
               You have completely open vacant time throughout the day!
             </Text>
-
-            {onToggleEmptyDemo && (
-              <TouchableOpacity
-                onPress={onToggleEmptyDemo}
-                style={[styles.demoPill, { marginTop: 10 }]}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.demoPillText}>Return to Normal Routine</Text>
-              </TouchableOpacity>
-            )}
           </View>
         </View>
       )}
@@ -270,6 +307,18 @@ const styles = StyleSheet.create({
     color: COLORS.scheduleSubText,
     lineHeight: 18,
   },
+  loadingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 18,
+  },
+  loadingText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#BDD2C3',
+    marginLeft: 8,
+  },
   timelineContainer: {
     width: '100%',
   },
@@ -286,10 +335,10 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   segmentOccupied: {
-    backgroundColor: COLORS.scheduleBarBusy, // Solid bright green
+    backgroundColor: COLORS.scheduleBarBusy,
   },
   segmentFree: {
-    backgroundColor: COLORS.scheduleBarFree, // Lighter pale mint/cream
+    backgroundColor: COLORS.scheduleBarFree,
   },
   segmentSelected: {
     borderWidth: 2,
@@ -312,7 +361,6 @@ const styles = StyleSheet.create({
   },
   markerPositionWrapper: {
     position: 'absolute',
-    transform: [{ translateX: -16 }],
   },
   markerText: {
     fontFamily: FONTS.medium,
@@ -393,17 +441,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#8EA991',
     flex: 1,
-  },
-  demoPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  demoPillText: {
-    fontFamily: FONTS.medium,
-    fontSize: 10,
-    color: '#D1E6D8',
   },
   emptyContainer: {
     width: '100%',

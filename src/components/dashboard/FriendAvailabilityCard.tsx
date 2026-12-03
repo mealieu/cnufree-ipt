@@ -7,6 +7,10 @@ import {
 } from 'react-native';
 import { FriendAvailability } from '../../types/dashboard';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
+import {
+  formatStandardTime,
+  normalizeEmbeddedTimes,
+} from '../../utils/dashboardTime';
 import { styles } from './FriendAvailabilityCard.styles';
 
 export interface FriendAvailabilityCardProps {
@@ -29,25 +33,36 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
   const isFree = !isUnknown && friend.status === 'free';
   const isBusy = !isUnknown && friend.status === 'busy';
 
-  // Subtitle / schedule range description
+  const formattedUntil = friend.untilTime ? formatStandardTime(friend.untilTime) : '';
+  const formattedNext = friend.nextActivity
+    ? normalizeEmbeddedTimes(friend.nextActivity)
+    : '';
+  const formattedCurrent = friend.currentActivity
+    ? normalizeEmbeddedTimes(friend.currentActivity)
+    : '';
+
+  // Subtitle / schedule range description with consistent "H:MM AM/PM" formatting
   const getSubtext = () => {
     if (isUnknown) {
       if (friend.isPrivate) {
         return 'Schedule is private';
       }
+      if (friend.hasSchedule === false || friend.hasMissingSchedule) {
+        return 'No schedule shared yet';
+      }
       return 'Availability unavailable';
     }
 
     if (isFree) {
-      const until = friend.untilTime ? `Free until ${friend.untilTime}` : 'Currently free';
-      const next = friend.nextActivity ? ` | Next: ${friend.nextActivity}` : '';
+      const until = formattedUntil ? `Free until ${formattedUntil}` : 'Currently free';
+      const next = formattedNext ? ` | Next: ${formattedNext}` : '';
       return `${until}${next}`;
     }
 
     // Busy
-    const current = friend.currentActivity || 'Busy';
-    const until = friend.untilTime ? ` until ${friend.untilTime}` : '';
-    const next = friend.nextActivity ? ` | Next: ${friend.nextActivity}` : '';
+    const current = formattedCurrent || 'Busy';
+    const until = formattedUntil ? ` until ${formattedUntil}` : '';
+    const next = formattedNext ? ` | Next: ${formattedNext}` : '';
     return `${current}${until}${next}`;
   };
 

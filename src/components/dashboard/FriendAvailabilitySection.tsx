@@ -46,17 +46,19 @@ export const FriendAvailabilitySection: React.FC<FriendAvailabilitySectionProps>
           <Text style={styles.freePillText}>Free Now</Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.viewAllAction}
-          onPress={onViewAllFree}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="View all free friends"
-        >
-          <Text style={styles.viewAllText}>
-            {showAllFree ? 'Show less' : 'View all'}
-          </Text>
-        </TouchableOpacity>
+        {freeFriends.length > 2 && (
+          <TouchableOpacity
+            style={styles.viewAllAction}
+            onPress={onViewAllFree}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="View all free friends"
+          >
+            <Text style={styles.viewAllText}>
+              {showAllFree ? 'Show less' : 'View all'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Free Friends Cards */}
@@ -81,17 +83,19 @@ export const FriendAvailabilitySection: React.FC<FriendAvailabilitySectionProps>
           <Text style={styles.busyPillText}>Busy</Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.viewAllAction}
-          onPress={onViewAllBusy}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="View all busy friends"
-        >
-          <Text style={styles.viewAllText}>
-            {showAllBusy ? 'Show less' : 'View all'}
-          </Text>
-        </TouchableOpacity>
+        {busyFriends.length > 2 && (
+          <TouchableOpacity
+            style={styles.viewAllAction}
+            onPress={onViewAllBusy}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="View all busy friends"
+          >
+            <Text style={styles.viewAllText}>
+              {showAllBusy ? 'Show less' : 'View all'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Busy Friends Cards */}
@@ -118,7 +122,7 @@ export const FriendAvailabilitySection: React.FC<FriendAvailabilitySectionProps>
               <Text style={styles.unknownPillText}>Unknown / Private</Text>
             </View>
 
-            {onViewAllUnknown && (
+            {onViewAllUnknown && unknownFriends.length > 2 && (
               <TouchableOpacity
                 style={styles.viewAllAction}
                 onPress={onViewAllUnknown}
