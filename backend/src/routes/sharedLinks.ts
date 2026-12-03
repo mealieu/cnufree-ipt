@@ -2,12 +2,30 @@ import { Router } from 'express';
 import { SharedLinksController } from '../controllers/sharedLinks.controller';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import {
   createSharedLinkSchema,
   sharedLinkIdParamSchema,
   sharedTokenParamSchema,
 } from '../schemas/sharedLinks.schema';
+
+// Rate limiters to prevent link-creation abuse and token brute-forcing
+export const createLinkRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  maxRequests: 20,
+  keyPrefix: 'share-link-create',
+  message:
+    'Too many shareable links created recently. Please wait before creating another link.',
+});
+
+export const publicTokenRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  maxRequests: 60,
+  keyPrefix: 'share-token-lookup',
+  message:
+    'Too many shared schedule lookups. Please wait a few minutes and try again.',
+});
 
 const shareLinksRouter = Router();
 
@@ -25,6 +43,7 @@ shareLinksRouter.use(requireAuth);
  */
 shareLinksRouter.post(
   '/',
+  createLinkRateLimiter,
   validate({ body: createSharedLinkSchema }),
   asyncHandler(SharedLinksController.createSharedLink)
 );
@@ -62,6 +81,7 @@ const publicSharedRouter = Router();
  */
 publicSharedRouter.get(
   '/:token',
+  publicTokenRateLimiter,
   optionalAuth,
   validate({ params: sharedTokenParamSchema }),
   asyncHandler(SharedLinksController.getSharedScheduleByToken)

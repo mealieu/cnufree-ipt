@@ -37,10 +37,12 @@ Node.js + TypeScript + Express + Supabase API workspace for the CNU Free Vacant 
    - `CORS_ORIGINS`: Comma-separated list of allowed origins (e.g., `http://localhost:8081`)
    - `SUPABASE_PROJECT_ID`: Supabase project reference
    - `SUPABASE_URL`: `https://<project-ref>.supabase.co`
-   - `SUPABASE_ANON_KEY`: Supabase anon/publishable API key
-   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase service role secret key (server-side only)
+   - `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`): Supabase anon/publishable API key
+   - `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`): Supabase service role/secret key (server-side only)
    - `SUPABASE_STORAGE_BUCKET_TIMETABLES`: Private storage bucket name (default: `timetables`)
-   - `GEMINI_API_KEY`: Google GenAI Gemini API key for timetable OCR
+   - `GEMINI_API_KEY`: Google AI Studio Gemini API key for timetable OCR
+   - `GEMINI_MODEL`: Gemini multimodal model ID (default: `gemini-3.5-flash-lite`)
+   - `GEMINI_TIMEOUT_MS`: OCR API timeout in milliseconds (default: `45000`)
    - `CLIENT_BASE_URL`: Frontend client URL for shareable links (default: `http://localhost:8081`)
 
 3. **Database migrations**:
@@ -49,6 +51,7 @@ Node.js + TypeScript + Express + Supabase API workspace for the CNU Free Vacant 
    - `20261123000200_auth_profile_trigger.sql` (Auth triggers for profiles)
    - `20261128000300_be09_rls_policies.sql` (Row-Level Security policies for all tables)
    - `20261128000400_be08_availability_rpc.sql` (PostgreSQL RPC overlap functions)
+   - `20261203000500_be10_be11_storage_and_realtime.sql` (Private `timetables` Storage bucket + RLS policies, and `supabase_realtime` publication for `public.notifications`)
 
 4. **Run TypeScript check and test suites**:
    ```bash

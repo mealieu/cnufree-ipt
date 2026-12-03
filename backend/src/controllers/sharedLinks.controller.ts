@@ -29,6 +29,7 @@ export class SharedLinksController {
       req.body
     );
 
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({
       success: true,
       message: 'Shareable schedule link created successfully.',
@@ -143,12 +144,20 @@ export class SharedLinksController {
   /**
    * GET /api/shared/:token
    * Public or token-authorized access to a shared schedule.
-   * Enforces server expiration, permission masking, and BE-09 block-list checking.
+   * Enforces server expiration, permission masking, no-cache headers, and BE-09 block-list checking.
    */
   static async getSharedScheduleByToken(
     req: Request<SharedTokenParams>,
     res: Response
   ): Promise<void> {
+    // Prevent revoked or expired links from being served via intermediate/browser caches
+    res.setHeader(
+      'Cache-Control',
+      'no-store, no-cache, must-revalidate, private'
+    );
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
     const token = req.params.token;
     const viewerUserId = req.auth?.userId;
 

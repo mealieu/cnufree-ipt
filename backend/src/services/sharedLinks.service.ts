@@ -5,15 +5,13 @@ import { AppError } from '../middleware/errorHandler';
 import {
   calculateExpirationDate,
   CreateSharedLinkInput,
+  resolveAllowedDaysSet,
   SharedLinkPermissionType,
 } from '../schemas/sharedLinks.schema';
-import {
-  formatScheduleRow,
-  ScheduleItemResponse,
-} from './schedule.service';
+import { formatScheduleRow } from './schedule.service';
 import { computeInitials } from './profile.service';
 import { Database } from '../types/database.types';
-import { parseTimeToMinutes } from '../schemas/schedule.schema';
+import { DayKey, parseTimeToMinutes } from '../schemas/schedule.schema';
 
 type SharedLinkRow = Database['public']['Tables']['shared_links']['Row'];
 
@@ -29,9 +27,25 @@ export interface FormattedSharedLinkItem {
   updatedAt: string;
 }
 
+export interface PublicSharedScheduleItem {
+  title: string;
+  isBusy: boolean;
+  dayOfWeek: number | null;
+  dayKey: DayKey | null;
+  dayName: string | null;
+  specificDate: string | null;
+  isRecurring: boolean;
+  startTime: string;
+  endTime: string;
+  startTime12h: string;
+  endTime12h: string;
+  timeRange: string;
+  room: string | null;
+  notes: string | null;
+}
+
 export interface SharedSchedulePublicView {
   owner: {
-    id: string;
     fullName: string;
     username: string;
     avatarUrl: string | null;
@@ -41,7 +55,7 @@ export interface SharedSchedulePublicView {
     permission: SharedLinkPermissionType;
     expiresAt: string;
   };
-  schedules: ScheduleItemResponse[];
+  schedules: PublicSharedScheduleItem[];
 }
 
 export class SharedLinksService {
@@ -53,7 +67,7 @@ export class SharedLinksService {
   }
 
   /**
-   * Transforms a database row into a structured DTO.
+   * Transforms a database row into a structured DTO (never exposes token hash).
    */
   static formatLinkRow(row: SharedLinkRow): FormattedSharedLinkItem {
     const isExpired = new Date(row.expires_at).getTime() <= Date.now();
@@ -81,7 +95,7 @@ export class SharedLinksService {
   /**
    * POST /api/share-links
    * Generates a cryptographically secure shareable link for the authenticated user.
-   * Stores the SHA-256 hash in the database and returns the raw token only once.
+   * Stores ONLY the SHA-256 hash in the database and returns the raw token only once.
    */
   static async createSharedLink(
     client: TypedSupabaseClient,
@@ -96,20 +110,28 @@ export class SharedLinksService {
     const rawToken = `cnu_${crypto.randomBytes(32).toString('base64url')}`;
     const tokenHash = this.hashToken(rawToken);
 
-    // 2. Compute exact expiration date
-    const expiresAt = calculateExpirationDate(
-      input.expiration,
-      input.expiresAt
-    );
+    // 2. Compute exact UTC expiration date
+    let expiresAt: Date;
+    try {
+      expiresAt = calculateExpirationDate(input.expiration, input.expiresAt);
+    } catch (err: unknown) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        err instanceof Error ? err.message : 'Invalid expiration configuration.'
+      );
+    }
 
-    // 3. Insert record using authenticated user client (RLS enforced)
+    // 3. Insert record using authenticated user client (BE-09 RLS enforced)
     const { data, error } = await client
       .from('shared_links')
       .insert({
         user_id: userId,
         token: tokenHash,
         permission: input.permission,
-        specific_hours: (input.specificHours as unknown as Database['public']['Tables']['shared_links']['Insert']['specific_hours']) || null,
+        specific_hours:
+          (input.specificHours as unknown as Database['public']['Tables']['shared_links']['Insert']['specific_hours']) ||
+          null,
         expires_at: expiresAt.toISOString(),
         is_enabled: true,
       })
@@ -124,7 +146,8 @@ export class SharedLinksService {
       );
     }
 
-    const shareUrl = `${env.CLIENT_BASE_URL}/shared/${rawToken}`;
+    const baseUrl = env.CLIENT_BASE_URL.replace(/\/+$/, '');
+    const shareUrl = `${baseUrl}/shared/${rawToken}`;
 
     return {
       link: this.formatLinkRow(data),
@@ -230,7 +253,7 @@ export class SharedLinksService {
       .update({ is_enabled: false })
       .eq('id', linkId)
       .eq('user_id', userId)
-      .select()
+      .select('*')
       .single();
 
     if (updateErr) {
@@ -282,21 +305,22 @@ export class SharedLinksService {
 
   /**
    * GET /api/shared/:token
-   * Validates a public or tokenized share link, verifies expiration & BE-09 block rules,
-   * and returns the owner's schedule masked according to the link's configured permission.
+   * Validates a tokenized share link strictly by SHA-256 hash, enforces server-side UTC expiration,
+   * revocation, BE-09 block lists, and owner visibility, and returns permission-masked schedule data
+   * without exposing unnecessary internal database IDs.
    */
   static async getSharedScheduleByToken(
     rawToken: string,
-    viewerUserId?: string
+    viewerUserId?: string,
+    adminClient: TypedSupabaseClient = supabaseAdmin
   ): Promise<SharedSchedulePublicView> {
     const tokenHash = this.hashToken(rawToken);
 
-    // 1. Look up link using admin client (bypasses RLS for token-holder access)
-    // Matches either the secure SHA-256 hash or raw token (for backwards compatibility)
-    const { data: link, error: linkErr } = await supabaseAdmin
+    // 1. Look up link strictly by SHA-256 hex digest (safe against PostgREST filter injection)
+    const { data: link, error: linkErr } = await adminClient
       .from('shared_links')
       .select('*')
-      .or(`token.eq.${tokenHash},token.eq.${rawToken}`)
+      .eq('token', tokenHash)
       .maybeSingle();
 
     if (linkErr) {
@@ -326,7 +350,7 @@ export class SharedLinksService {
 
     // 3. Verify server-side expiration (strict UTC check)
     const expirationDate = new Date(link.expires_at);
-    if (expirationDate.getTime() <= Date.now()) {
+    if (isNaN(expirationDate.getTime()) || expirationDate.getTime() <= Date.now()) {
       throw new AppError(
         410,
         'LINK_EXPIRED',
@@ -336,16 +360,23 @@ export class SharedLinksService {
 
     const ownerId = link.user_id;
 
-    // 4. BE-09 Security & Block-list Enforcement:
-    // If the viewer is authenticated, verify that neither user has blocked the other.
+    // 4. BE-09 Security & Bidirectional Block-list Enforcement:
     if (viewerUserId && viewerUserId !== ownerId) {
-      const { data: isBlocked } = await supabaseAdmin
+      const { data: isBlocked, error: blockErr } = await adminClient
         .from('blocked_users')
         .select('blocker_id')
         .or(
           `and(blocker_id.eq.${ownerId},blocked_id.eq.${viewerUserId}),and(blocker_id.eq.${viewerUserId},blocked_id.eq.${ownerId})`
         )
         .maybeSingle();
+
+      if (blockErr) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to verify access permissions: ${blockErr.message}`
+        );
+      }
 
       if (isBlocked) {
         throw new AppError(
@@ -356,14 +387,22 @@ export class SharedLinksService {
       }
     }
 
-    // 5. Fetch owner profile details
-    const { data: ownerProfile, error: profileErr } = await supabaseAdmin
+    // 5. Fetch owner profile details & visibility rule
+    const { data: ownerProfile, error: profileErr } = await adminClient
       .from('profiles')
       .select('id, full_name, username, avatar_url, schedule_visibility')
       .eq('id', ownerId)
       .maybeSingle();
 
-    if (profileErr || !ownerProfile) {
+    if (profileErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to load schedule owner profile: ${profileErr.message}`
+      );
+    }
+
+    if (!ownerProfile) {
       throw new AppError(
         404,
         'USER_NOT_FOUND',
@@ -371,8 +410,11 @@ export class SharedLinksService {
       );
     }
 
-    // Check visibility setting: if set to 'only_me', access via public link is restricted
-    if (ownerProfile.schedule_visibility === 'only_me' && viewerUserId !== ownerId) {
+    // Respect BE-09 private visibility setting
+    if (
+      ownerProfile.schedule_visibility === 'only_me' &&
+      viewerUserId !== ownerId
+    ) {
       throw new AppError(
         403,
         'VISIBILITY_RESTRICTED',
@@ -381,7 +423,7 @@ export class SharedLinksService {
     }
 
     // 6. Fetch owner schedules
-    const { data: rawSchedules, error: schedErr } = await supabaseAdmin
+    const { data: rawSchedules, error: schedErr } = await adminClient
       .from('schedules')
       .select('*')
       .eq('user_id', ownerId)
@@ -397,54 +439,68 @@ export class SharedLinksService {
     }
 
     // 7. Apply permission-based schedule masking & filtering
-    const formattedSchedules = (rawSchedules || []).map((s) => formatScheduleRow(s));
-    let maskedSchedules: ScheduleItemResponse[] = [];
-
+    const formattedSchedules = (rawSchedules || []).map((s) =>
+      formatScheduleRow(s)
+    );
     const permission = link.permission as SharedLinkPermissionType;
 
-    if (permission === 'free_busy_only') {
-      // Mask all personal titles into generic "Busy", strip room and notes
-      maskedSchedules = formattedSchedules.map((s) => ({
-        ...s,
-        title: 'Busy',
-        room: null,
-        notes: null,
-      }));
-    } else if (permission === 'specific_hours') {
+    let filtered = formattedSchedules;
+
+    if (permission === 'specific_hours') {
       const cfg = link.specific_hours as {
         startHour?: string;
         endHour?: string;
         days?: string[];
       } | null;
 
-      const filterStartMin = cfg?.startHour ? parseTimeToMinutes(cfg.startHour) : -1;
+      const filterStartMin = cfg?.startHour
+        ? parseTimeToMinutes(cfg.startHour)
+        : -1;
       const filterEndMin = cfg?.endHour ? parseTimeToMinutes(cfg.endHour) : -1;
-      const allowedDays = new Set((cfg?.days || []).map((d) => d.toLowerCase()));
+      const allowedDays = resolveAllowedDaysSet(cfg?.days);
 
-      maskedSchedules = formattedSchedules.filter((s) => {
-        // Day filter
-        if (allowedDays.size > 0 && s.dayKey && !allowedDays.has(s.dayKey.toLowerCase())) {
-          return false;
+      filtered = formattedSchedules.filter((s) => {
+        // Resolve canonical 0..6 day-of-week matching ('M', 'Th', 'mon', 'Monday', etc.)
+        if (allowedDays.size > 0) {
+          if (s.dayOfWeek === null || !allowedDays.has(s.dayOfWeek)) {
+            return false;
+          }
         }
 
-        // Time window filter
+        // Time window overlap filter
         if (filterStartMin >= 0 && filterEndMin >= 0) {
           const sMin = parseTimeToMinutes(s.startTime);
           const eMin = parseTimeToMinutes(s.endTime);
-          // Only include if schedule overlaps the configured specific hours
           return sMin < filterEndMin && eMin > filterStartMin;
         }
 
         return true;
       });
-    } else {
-      // 'full_schedule' - return full items unmodified
-      maskedSchedules = formattedSchedules;
     }
+
+    // Map to PublicSharedScheduleItem (strips internal DB UUIDs & masks details for free_busy_only)
+    const publicSchedules: PublicSharedScheduleItem[] = filtered.map((s) => {
+      const isMasked = permission === 'free_busy_only';
+      return {
+        title: isMasked ? 'Busy' : s.title,
+        isBusy: s.isBusy,
+        dayOfWeek: s.dayOfWeek,
+        dayKey: s.dayKey,
+        dayName: s.dayName,
+        specificDate: s.specificDate,
+        isRecurring: s.isRecurring,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        startTime12h: s.startTime12h,
+        endTime12h: s.endTime12h,
+        timeRange: s.timeRange,
+        room: isMasked ? null : s.room,
+        notes: isMasked ? null : s.notes,
+      };
+    });
 
     return {
       owner: {
-        id: ownerProfile.id,
         fullName: ownerProfile.full_name || ownerProfile.username,
         username: ownerProfile.username,
         avatarUrl: ownerProfile.avatar_url,
@@ -458,7 +514,7 @@ export class SharedLinksService {
         permission,
         expiresAt: link.expires_at,
       },
-      schedules: maskedSchedules,
+      schedules: publicSchedules,
     };
   }
 }
