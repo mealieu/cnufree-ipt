@@ -16,10 +16,63 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/heif',
 ] as const;
 
+export const ALLOWED_IMAGE_EXTENSIONS = [
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'heic',
+  'heif',
+] as const;
+
 export const MAX_IMAGE_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 /**
- * Validates uploaded file metadata (MIME type, size, extension).
+ * Verifies image file magic bytes to prevent MIME/extension spoofing.
+ */
+export function hasValidImageMagicBytes(buffer: Buffer): boolean {
+  if (!buffer || buffer.length < 12) return false;
+
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return true;
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return true;
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true;
+  }
+
+  // HEIC / HEIF ISO BMFF container: ....ftyp
+  if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'].includes(brand)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Validates uploaded file metadata (non-empty size, MIME type, file extension, and magic bytes).
  */
 export function validateImageFile(file?: Express.Multer.File): {
   isValid: boolean;
@@ -30,7 +83,16 @@ export function validateImageFile(file?: Express.Multer.File): {
     return {
       isValid: false,
       errorCode: 'FILE_MISSING',
-      errorMessage: 'Please upload a timetable image file (multipart field "image").',
+      errorMessage:
+        'Please upload a timetable image file (multipart field "image").',
+    };
+  }
+
+  if (file.size <= 0 || (file.buffer && file.buffer.length === 0)) {
+    return {
+      isValid: false,
+      errorCode: 'EMPTY_FILE',
+      errorMessage: 'The uploaded image file is empty.',
     };
   }
 
@@ -42,24 +104,49 @@ export function validateImageFile(file?: Express.Multer.File): {
     };
   }
 
-  const mime = file.mimetype.toLowerCase();
-  const allowed = ALLOWED_IMAGE_MIME_TYPES.includes(
+  const mime = (file.mimetype || '').toLowerCase().trim();
+  const allowedMime = ALLOWED_IMAGE_MIME_TYPES.includes(
     mime as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
   );
 
-  const extMatch = file.originalname.match(/\.([a-zA-Z0-9]+)$/);
+  const extMatch = (file.originalname || '').match(/\.([a-zA-Z0-9]+)$/);
   const ext = extMatch ? extMatch[1].toLowerCase() : '';
-  const validExt = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+  const validExt = ALLOWED_IMAGE_EXTENSIONS.includes(
+    ext as (typeof ALLOWED_IMAGE_EXTENSIONS)[number]
+  );
 
-  if (!allowed && !validExt) {
+  // Require BOTH an allowed MIME type AND an allowed extension
+  if (!allowedMime || !validExt) {
     return {
       isValid: false,
       errorCode: 'INVALID_FILE_TYPE',
-      errorMessage: `Unsupported file format "${file.mimetype}". Supported formats: JPEG, PNG, WebP, HEIC.`,
+      errorMessage: `Unsupported file format (MIME: "${file.mimetype}", extension: ".${ext || 'none'}"). Supported formats: JPEG, PNG, WebP, HEIC.`,
+    };
+  }
+
+  // Verify actual binary header when buffer is present
+  if (file.buffer && !hasValidImageMagicBytes(file.buffer)) {
+    return {
+      isValid: false,
+      errorCode: 'INVALID_FILE_SIGNATURE',
+      errorMessage:
+        'File contents do not match a valid JPEG, PNG, WebP, or HEIC image.',
     };
   }
 
   return { isValid: true };
+}
+
+/**
+ * Sanitizes nullable strings returned by LLM output (converts literal "null"/"undefined"/"" to null).
+ */
+export function sanitizeNullableString(val?: string | null): string | null {
+  if (val === undefined || val === null) return null;
+  const trimmed = val.trim();
+  if (!trimmed || /^(null|undefined|none|n\/a)$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
 }
 
 /**
@@ -68,26 +155,26 @@ export function validateImageFile(file?: Express.Multer.File): {
 export const rawGeminiScheduleItemSchema = z.object({
   subjectCode: z.string().nullable().optional(),
   subjectName: z.string().nullable().optional(),
-  title: z.string().min(1, 'Course or activity title is required'),
-  days: z.array(z.string()).default([]),
+  title: z.string().nullable().optional(),
+  days: z.array(z.string()).nullable().optional().default([]),
   rawDayString: z.string().nullable().optional(),
-  startTime: z.string().min(1, 'Start time is required'),
-  endTime: z.string().min(1, 'End time is required'),
+  startTime: z.string().nullable().optional(),
+  endTime: z.string().nullable().optional(),
   room: z.string().nullable().optional(),
   section: z.string().nullable().optional(),
   instructor: z.string().nullable().optional(),
-  confidence: z.number().min(0).max(1).optional().default(1),
+  confidence: z.number().min(0).max(1).nullable().optional(),
   notes: z.string().nullable().optional(),
 });
 
 export type RawGeminiScheduleItem = z.infer<typeof rawGeminiScheduleItemSchema>;
 
 export const rawGeminiOcrOutputSchema = z.object({
-  isSchedule: z.boolean().default(true),
-  confidence: z.number().min(0).max(1).default(1),
+  isSchedule: z.boolean(),
+  confidence: z.number().min(0).max(1).default(0),
   semester: z.string().nullable().optional(),
-  detectedFeatures: z.array(z.string()).default([]),
-  entries: z.array(rawGeminiScheduleItemSchema).default([]),
+  detectedFeatures: z.array(z.string()).nullable().optional().default([]),
+  entries: z.array(rawGeminiScheduleItemSchema).nullable().optional().default([]),
   rejectionReason: z.string().nullable().optional(),
 });
 
@@ -100,73 +187,98 @@ export interface NormalizedOcrEntry {
   id: string;
   activityName: string;
   courseCode: string | null;
+  subjectName: string | null;
   section: string | null;
   date: string;
   time: string;
   room: string | null;
   instructor: string | null;
+  notes: string | null;
   isBusy: boolean;
   dayOfWeek: number | null;
   dayKey: string | null;
   dayName: string | null;
   daysOfWeek: number[];
-  startTime: string;
-  endTime: string;
-  startTime12h: string;
-  endTime12h: string;
-  startTime24: string;
-  endTime24: string;
+  startTime: string | null;
+  endTime: string | null;
+  startTime12h: string | null;
+  endTime12h: string | null;
+  startTime24: string | null;
+  endTime24: string | null;
   confidence: number;
   isAmbiguous: boolean;
   validationErrors: string[];
 }
 
+export interface OcrConflictInfo {
+  type: 'duplicate' | 'time_overlap';
+  dayOfWeek: number;
+  dayName: string;
+  entryIds: [string, string];
+  message: string;
+}
+
 /**
  * Parses university day tokens into canonical day-of-week integers (0=Sun, 1=Mon, ..., 6=Sat).
  * Special attention to CNU / Philippine university schedules:
- * "M Th" -> [1, 4]
- * "T F" -> [2, 5]
- * "M W F" -> [1, 3, 5]
+ * "M Th" / "MTh" -> [1, 4]
+ * "T F" / "TF" -> [2, 5]
+ * "M W F" / "MWF" -> [1, 3, 5]
+ * "TTh" -> [2, 4]
  * "Sat" -> [6]
  */
 export function parseUniversityDays(dayString?: string | null): number[] {
   if (!dayString || typeof dayString !== 'string') return [];
   const clean = dayString.trim();
-  if (/^(TBA|N\/A|NONE|UNKNOWN)$/i.test(clean)) return [];
+  if (!clean || /^(TBA|N\/A|NONE|UNKNOWN|NULL)$/i.test(clean)) return [];
 
   const daysFound = new Set<number>();
 
-  // Check for whole day names first
-  const words = clean.split(/[\s,/-]+/);
+  // 1. Check whole day names / standard 3-letter abbreviations first
+  const words = clean.split(/[\s,/-]+/).filter(Boolean);
+  let matchedWordCount = 0;
   for (const word of words) {
     const dow = resolveDayOfWeek(word);
     if (dow !== null) {
       daysFound.add(dow);
+      matchedWordCount += 1;
     }
   }
 
-  if (daysFound.size > 0) {
-    return Array.from(daysFound).sort();
+  if (matchedWordCount === words.length && daysFound.size > 0) {
+    return Array.from(daysFound).sort((a, b) => a - b);
   }
 
-  // Tokenize CNU abbreviations with word boundaries: M, Th, T, W, F, Sa, Su
-  const tokens = clean.match(/\b(Th|Sa|Su|M|T|W|F|S)\b/gi) || [];
-  for (const token of tokens) {
-    const t = token.toUpperCase();
-    if (t === 'M') daysFound.add(1);
-    else if (t === 'T') daysFound.add(2);
-    else if (t === 'W') daysFound.add(3);
-    else if (t === 'TH') daysFound.add(4);
-    else if (t === 'F') daysFound.add(5);
-    else if (t === 'SA' || t === 'S') daysFound.add(6);
-    else if (t === 'SU') daysFound.add(0);
+  // 2. Parse each word as either a full day name or compact Philippine university day code (e.g. "MWF", "TTh", "MTh", "TF", "Sat")
+  daysFound.clear();
+  for (const word of words) {
+    const dow = resolveDayOfWeek(word);
+    if (dow !== null) {
+      daysFound.add(dow);
+      continue;
+    }
+
+    // Validate that the entire token consists solely of valid day codes (so words like "TBA" or "Room" don't match 'T' or 'M')
+    if (/^(Th|Sa|Su|M|T|W|F|S)+$/i.test(word)) {
+      const tokens = word.match(/Th|Sa|Su|M|T|W|F|S/gi) || [];
+      for (const token of tokens) {
+        const t = token.toUpperCase();
+        if (t === 'M') daysFound.add(1);
+        else if (t === 'T') daysFound.add(2);
+        else if (t === 'W') daysFound.add(3);
+        else if (t === 'TH') daysFound.add(4);
+        else if (t === 'F') daysFound.add(5);
+        else if (t === 'SA' || t === 'S') daysFound.add(6);
+        else if (t === 'SU') daysFound.add(0);
+      }
+    }
   }
 
-  return Array.from(daysFound).sort();
+  return Array.from(daysFound).sort((a, b) => a - b);
 }
 
 /**
- * Normalizes and validates a single extracted raw item.
+ * Normalizes and validates a single extracted raw item without inventing missing fields.
  */
 export function normalizeRawScheduleItem(
   raw: RawGeminiScheduleItem,
@@ -175,11 +287,26 @@ export function normalizeRawScheduleItem(
   const errors: string[] = [];
   let isAmbiguous = false;
 
-  // Title / Activity Name
-  const activityName = (raw.subjectCode || raw.title || 'Untitled Class').trim();
+  const courseCode = sanitizeNullableString(raw.subjectCode);
+  const subjectName = sanitizeNullableString(raw.subjectName);
+  const rawTitle = sanitizeNullableString(raw.title);
+  const section = sanitizeNullableString(raw.section);
+  const room = sanitizeNullableString(raw.room);
+  const instructor = sanitizeNullableString(raw.instructor);
+  const notes = sanitizeNullableString(raw.notes);
+
+  const activityName = courseCode || rawTitle || subjectName || '';
+  if (!activityName) {
+    errors.push('Course code or activity title could not be extracted.');
+    isAmbiguous = true;
+  }
 
   // Day resolution
-  const dayStr = raw.rawDayString || raw.days.join(' ') || '';
+  const rawDayClean = sanitizeNullableString(raw.rawDayString);
+  const daysArray = Array.isArray(raw.days)
+    ? raw.days.map((d) => d.trim()).filter(Boolean)
+    : [];
+  const dayStr = rawDayClean || daysArray.join(' ');
   const parsedDays = parseUniversityDays(dayStr);
   const primaryDow = parsedDays.length > 0 ? parsedDays[0] : null;
 
@@ -189,27 +316,37 @@ export function normalizeRawScheduleItem(
   }
 
   // Time parsing
-  const startMin = parseTimeToMinutes(raw.startTime);
-  const endMin = parseTimeToMinutes(raw.endTime);
+  const rawStart = sanitizeNullableString(raw.startTime);
+  const rawEnd = sanitizeNullableString(raw.endTime);
+  const startMin = rawStart ? parseTimeToMinutes(rawStart) : -1;
+  const endMin = rawEnd ? parseTimeToMinutes(rawEnd) : -1;
 
-  let startTime24 = '';
-  let endTime24 = '';
-  let startTime12h = raw.startTime;
-  let endTime12h = raw.endTime;
+  let startTime24: string | null = null;
+  let endTime24: string | null = null;
+  let startTime12h: string | null = null;
+  let endTime12h: string | null = null;
 
-  if (startMin < 0) {
-    errors.push(`Invalid start time: "${raw.startTime}".`);
+  if (!rawStart || startMin < 0) {
+    errors.push(
+      rawStart
+        ? `Invalid start time: "${rawStart}".`
+        : 'Start time could not be extracted.'
+    );
     isAmbiguous = true;
   } else {
-    startTime24 = normalizeTimeToSql(raw.startTime);
+    startTime24 = normalizeTimeToSql(rawStart);
     startTime12h = formatTime12h(startTime24);
   }
 
-  if (endMin < 0) {
-    errors.push(`Invalid end time: "${raw.endTime}".`);
+  if (!rawEnd || endMin < 0) {
+    errors.push(
+      rawEnd
+        ? `Invalid end time: "${rawEnd}".`
+        : 'End time could not be extracted.'
+    );
     isAmbiguous = true;
   } else {
-    endTime24 = normalizeTimeToSql(raw.endTime);
+    endTime24 = normalizeTimeToSql(rawEnd);
     endTime12h = formatTime12h(endTime24);
   }
 
@@ -218,7 +355,10 @@ export function normalizeRawScheduleItem(
     isAmbiguous = true;
   }
 
-  const confidence = raw.confidence !== undefined ? raw.confidence : 1.0;
+  const confidence =
+    typeof raw.confidence === 'number' && !isNaN(raw.confidence)
+      ? raw.confidence
+      : 0.5;
   if (confidence < 0.75) {
     isAmbiguous = true;
   }
@@ -226,19 +366,23 @@ export function normalizeRawScheduleItem(
   const timeFormatted =
     startTime12h && endTime12h
       ? `${startTime12h} - ${endTime12h}`
-      : raw.startTime && raw.endTime
-        ? `${raw.startTime} - ${raw.endTime}`
-        : 'Time not specified';
+      : rawStart && rawEnd
+        ? `${rawStart} - ${rawEnd}`
+        : '';
 
   return {
     id: `ocr-${Date.now()}-${index + 1}`,
-    activityName,
-    courseCode: raw.subjectCode || null,
-    section: raw.section || null,
-    date: dayStr || (primaryDow !== null ? dayOfWeekToName(primaryDow) || '' : 'TBA'),
+    activityName: activityName || 'Unknown Subject',
+    courseCode,
+    subjectName,
+    section,
+    date:
+      dayStr ||
+      (primaryDow !== null ? dayOfWeekToName(primaryDow) || '' : 'Unknown'),
     time: timeFormatted,
-    room: raw.room ? raw.room.trim() : null,
-    instructor: raw.instructor ? raw.instructor.trim() : null,
+    room,
+    instructor,
+    notes,
     isBusy: true,
     dayOfWeek: primaryDow,
     dayKey: dayOfWeekToDayKey(primaryDow),
@@ -254,4 +398,68 @@ export function normalizeRawScheduleItem(
     isAmbiguous,
     validationErrors: errors,
   };
+}
+
+/**
+ * Detects duplicate and overlapping extracted entries across all resolved days and time ranges.
+ * Mutates affected entries' validationErrors and isAmbiguous flags for user review.
+ */
+export function detectDuplicateAndConflictingEntries(
+  entries: NormalizedOcrEntry[]
+): OcrConflictInfo[] {
+  const conflicts: OcrConflictInfo[] = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    if (!a.startTime24 || !a.endTime24 || a.daysOfWeek.length === 0) continue;
+    const aStart = parseTimeToMinutes(a.startTime24);
+    const aEnd = parseTimeToMinutes(a.endTime24);
+    if (aStart < 0 || aEnd <= aStart) continue;
+
+    for (let j = i + 1; j < entries.length; j++) {
+      const b = entries[j];
+      if (!b.startTime24 || !b.endTime24 || b.daysOfWeek.length === 0) continue;
+      const bStart = parseTimeToMinutes(b.startTime24);
+      const bEnd = parseTimeToMinutes(b.endTime24);
+      if (bStart < 0 || bEnd <= bStart) continue;
+
+      const sharedDays = a.daysOfWeek.filter((d) => b.daysOfWeek.includes(d));
+      if (sharedDays.length === 0) continue;
+
+      const overlaps = aStart < bEnd && bStart < aEnd;
+      if (!overlaps) continue;
+
+      const sameTitle =
+        a.activityName.toLowerCase().trim() ===
+        b.activityName.toLowerCase().trim();
+      const sameTimes = aStart === bStart && aEnd === bEnd;
+      const isDuplicate = sameTitle && sameTimes;
+
+      for (const day of sharedDays) {
+        const dayName = dayOfWeekToName(day) || `Day ${day}`;
+        const message = isDuplicate
+          ? `Duplicate entry detected for "${a.activityName}" on ${dayName} (${a.time}).`
+          : `Schedule time conflict on ${dayName}: "${a.activityName}" (${a.time}) overlaps with "${b.activityName}" (${b.time}).`;
+
+        conflicts.push({
+          type: isDuplicate ? 'duplicate' : 'time_overlap',
+          dayOfWeek: day,
+          dayName,
+          entryIds: [a.id, b.id],
+          message,
+        });
+
+        if (!a.validationErrors.includes(message)) {
+          a.validationErrors.push(message);
+        }
+        if (!b.validationErrors.includes(message)) {
+          b.validationErrors.push(message);
+        }
+        a.isAmbiguous = true;
+        b.isAmbiguous = true;
+      }
+    }
+  }
+
+  return conflicts;
 }
