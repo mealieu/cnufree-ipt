@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth';
-import { asyncHandler } from '../middleware/errorHandler';
+import { authRouter } from './auth';
 import { profileRouter } from './profile';
 import { schedulesRouter } from './schedules';
 import { friendsRouter } from './friends';
@@ -25,25 +24,9 @@ apiRouter.get('/health', (_req: Request, res: Response) => {
 });
 
 /**
- * [BE-03] Protected JWT verification endpoint
- * GET /api/auth/me
+ * [BE-03] Authentication & Session APIs
  */
-apiRouter.get(
-  '/auth/me',
-  requireAuth,
-  asyncHandler(async (req: Request, res: Response) => {
-    res.status(200).json({
-      success: true,
-      data: {
-        auth: {
-          userId: req.auth?.userId,
-          email: req.auth?.email,
-          role: req.auth?.role,
-        },
-      },
-    });
-  })
-);
+apiRouter.use('/auth', authRouter);
 
 // ----------------------------------------------------------------------------
 // Feature Router Mount Points for Upcoming Backend Tickets ([BE-04]–[BE-12])

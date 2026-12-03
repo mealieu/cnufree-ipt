@@ -13,7 +13,11 @@ import { FONTS } from '../constants/typography';
 import { FeatureCard } from '../components/FeatureCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 
-export const WelcomeScreen: React.FC = () => {
+export interface WelcomeScreenProps {
+  onGetStarted?: () => void;
+}
+
+export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGetStarted }) => {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
@@ -59,7 +63,7 @@ export const WelcomeScreen: React.FC = () => {
 
           <PrimaryButton
             label="Get Started"
-            onPress={() => console.log('Get Started Pressed')}
+            onPress={() => onGetStarted?.()}
             style={styles.buttonSpacing}
           />
         </View>

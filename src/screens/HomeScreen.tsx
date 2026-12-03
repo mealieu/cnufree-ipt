@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -45,6 +45,7 @@ import { SharedScheduleScreen } from './SharedScheduleScreen';
 import { NotificationsScreen } from './NotificationsScreen';
 import { ProfileScreen } from './ProfileScreen';
 import { TabId } from '../types/navigation';
+import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
 // TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE]
 import { OcrScheduleImportScreen } from './OcrScheduleImportScreen';
 import { UploadCloudIcon } from '../components/ocr/OcrIcons';
@@ -57,6 +58,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
 
   // State
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [currentUserProfile, setCurrentUserProfile] = useState(() => getStoredProfile());
+
+  useEffect(() => {
+    const unsubscribe = subscribeToProfile((updated) => {
+      setCurrentUserProfile(updated);
+    });
+    return unsubscribe;
+  }, []);
   // TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE]
   const [isOcrImportOpen, setIsOcrImportOpen] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<FriendGroupId>('all');
@@ -218,7 +227,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
       >
         <View style={styles.contentContainer}>
           {/* 1. Personalized Greeting and Date */}
-          <HeaderGreeting userName={CURRENT_USER.name} />
+          <HeaderGreeting
+            userName={
+              currentUserProfile.firstName ||
+              currentUserProfile.fullName ||
+              CURRENT_USER.name
+            }
+          />
 
           {/* TODO: [TEMP HARNESS FOR PS-06 - REMOVE ON MERGE] */}
           <TouchableOpacity
