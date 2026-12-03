@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -12,6 +12,7 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { COLORS } from './src/constants/colors';
+import { authService } from './src/services/authService';
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -21,11 +22,41 @@ export default function App() {
     DMSans_700Bold,
   });
 
-  const [isAuthenticated, setIsAuthenticated] = React.useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
 
-  if (!fontsLoaded) {
+  useEffect(() => {
+    let isMounted = true;
+
+    authService
+      .restoreSession()
+      .then((restored) => {
+        if (isMounted) {
+          setIsAuthenticated(restored);
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsCheckingSession(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  if (!fontsLoaded || isCheckingSession) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.cream }}>
+      <View
+        style={{
+          flex: 1,
+          justifyContent: 'center',
+          alignItems: 'center',
+          backgroundColor: COLORS.cream,
+        }}
+      >
         <StatusBar style="dark" />
         <ActivityIndicator size="large" color={COLORS.darkGreen} />
       </View>
@@ -33,10 +64,25 @@ export default function App() {
   }
 
   if (!isAuthenticated) {
+    if (!showAuthScreen) {
+      return (
+        <>
+          <StatusBar style="dark" />
+          <WelcomeScreen onGetStarted={() => setShowAuthScreen(true)} />
+        </>
+      );
+    }
+
     return (
       <>
         <StatusBar style="dark" />
-        <AuthScreen onLoginSuccess={() => setIsAuthenticated(true)} />
+        <AuthScreen
+          onBack={() => setShowAuthScreen(false)}
+          onLoginSuccess={() => {
+            setIsAuthenticated(true);
+            setShowAuthScreen(false);
+          }}
+        />
       </>
     );
   }
@@ -44,7 +90,12 @@ export default function App() {
   return (
     <>
       <StatusBar style="dark" />
-      <HomeScreen onLogout={() => setIsAuthenticated(false)} />
+      <HomeScreen
+        onLogout={() => {
+          setIsAuthenticated(false);
+          setShowAuthScreen(false);
+        }}
+      />
     </>
   );
 }

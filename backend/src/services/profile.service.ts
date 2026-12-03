@@ -290,10 +290,11 @@ export class ProfileService {
       payload.username &&
       payload.username.toLowerCase() !== currentProfile.username.toLowerCase()
     ) {
+      const escapedUsername = payload.username.replace(/[\\%_]/g, '\\$&');
       const { data: existing, error: checkErr } = await supabase
         .from('profiles')
         .select('id')
-        .ilike('username', payload.username)
+        .ilike('username', escapedUsername)
         .neq('id', userId)
         .maybeSingle();
 
