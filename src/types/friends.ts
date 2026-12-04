@@ -25,6 +25,8 @@ export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';
 
 export interface FriendRequestItem {
   id: string;
+  senderId?: string;
+  receiverId?: string;
   name: string;
   username: string;
   initials: string;
@@ -50,6 +52,7 @@ export interface FriendGroupItem {
   name: string;
   memberIds: string[];
   memberCount: number;
+  members?: Friend[];
   isFeatured?: boolean;
 }
 
@@ -136,6 +139,7 @@ export interface FriendsScreenProps {
  */
 export interface ReceivedFriendRequestsScreenProps {
   requests?: FriendRequestItem[];
+  sentRequests?: FriendRequestItem[];
   sentCount?: number;
   connectedFriends?: ConnectedFriend[];
   onBack?: () => void;
@@ -145,6 +149,7 @@ export interface ReceivedFriendRequestsScreenProps {
   onUndoRequest?: (requestId: string) => void;
   onSwitchToSent?: () => void;
   onViewFriendSchedule?: (friend: FriendAvailability) => void;
+  onRefreshRequests?: () => Promise<void> | void;
 }
 
 /**
@@ -166,7 +171,8 @@ export interface FriendSearchScreenProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   initialQuery?: string;
-  onAddFriend?: (user: DiscoverableUser) => void;
+  sentCount?: number;
+  onAddFriend?: (user: DiscoverableUser, createdRequest?: FriendRequestItem) => void;
   onViewSentRequests?: () => void;
   initialPendingUser?: DiscoverableUser | null;
 }

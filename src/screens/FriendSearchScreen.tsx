@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   Platform,
   StatusBar as RNStatusBar,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Circle } from 'react-native-svg';
@@ -18,14 +19,8 @@ import {
   FriendSearchScreenProps,
   DiscoverableUser,
 } from '../types/friends';
-import {
-  DISCOVERABLE_USERS,
-  searchDiscoverableUsers,
-  formatMutualFriends,
-  sendFriendRequest,
-  cancelFriendRequest,
-  getSentRequestsCount,
-} from '../mock/friendsData';
+import { formatMutualFriends } from '../mock/friendsData';
+import { friendsService } from '../services/friendsService';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 
 /**
@@ -36,68 +31,165 @@ import { BottomNavBar } from '../components/navigation/BottomNavBar';
 export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   onBack,
   onNavigateTab,
-  initialQuery = 'Mariah',
+  initialQuery = '',
+  sentCount,
   onAddFriend,
   onViewSentRequests,
   initialPendingUser,
 }) => {
-  // Search Query State (defaults to 'Mariah' to match Figma UI - 15 / UI - 16)
+  // Search Query State
   const [searchQuery, setSearchQuery] = useState<string>(initialQuery);
 
-  // Set of user IDs with pending friend request status
-  const [pendingUserIds, setPendingUserIds] = useState<Set<string>>(() => {
-    const initialSet = new Set<string>();
-    DISCOVERABLE_USERS.forEach((u) => {
-      if (u.connectionStatus === 'pending_sent') {
-        initialSet.add(u.id);
-      }
-    });
-    return initialSet;
-  });
+  // Live discoverable users fetched from GET /api/friends/search
+  const [matchingUsers, setMatchingUsers] = useState<DiscoverableUser[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submittingUserId, setSubmittingUserId] = useState<string | null>(null);
+
+  // Set of user IDs with pending sent friend request status
+  const [pendingUserIds, setPendingUserIds] = useState<Set<string>>(new Set());
 
   // Target user for the submission feedback banner (UI - 16)
-  const [feedbackUser, setFeedbackUser] = useState<DiscoverableUser | null>(() => {
-    if (initialPendingUser) {
-      return initialPendingUser;
-    }
-    return DISCOVERABLE_USERS.find((u) => u.connectionStatus === 'pending_sent') || null;
-  });
+  const [feedbackUser, setFeedbackUser] = useState<DiscoverableUser | null>(
+    initialPendingUser || null
+  );
 
-  // Dynamic count of sent requests for the bottom action button (matches 'View sent requests (15)' in UI - 16)
-  const [sentRequestsCount, setSentRequestsCount] = useState<number>(() => {
-    return getSentRequestsCount();
-  });
+  // Dynamic count of sent requests for the bottom action button
+  const [sentRequestsCount, setSentRequestsCount] = useState<number>(
+    sentCount ?? 0
+  );
 
   // Transient status alert message
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // Filtered matching discoverable users based on current search query
-  const matchingUsers = useMemo(() => {
-    return searchDiscoverableUsers(DISCOVERABLE_USERS, searchQuery);
-  }, [searchQuery]);
+  const isMountedRef = useRef<boolean>(true);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Handler for Add Friend action button (FS-03 Send Request Interaction)
+  useEffect(() => {
+    if (typeof sentCount === 'number') {
+      setSentRequestsCount(sentCount);
+    }
+  }, [sentCount]);
+
+  // Fetch initial sent requests count if parent did not pass sentCount
+  useEffect(() => {
+    isMountedRef.current = true;
+    const countController = new AbortController();
+
+    if (typeof sentCount !== 'number') {
+      friendsService
+        .listFriendRequests('sent', 'pending', countController.signal)
+        .then((sent) => {
+          if (isMountedRef.current && !countController.signal.aborted) {
+            setSentRequestsCount(sent.length);
+          }
+        })
+        .catch(() => {
+          // Non-critical count fetch failure
+        });
+    }
+
+    return () => {
+      isMountedRef.current = false;
+      countController.abort();
+      searchAbortRef.current?.abort();
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [sentCount]);
+
+  const executeSearch = useCallback(async (queryText: string) => {
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    try {
+      const users = await friendsService.searchUsers(queryText, controller.signal);
+      if (!isMountedRef.current || controller.signal.aborted) {
+        return;
+      }
+
+      setMatchingUsers(users);
+      setPendingUserIds(
+        new Set(
+          users
+            .filter((u) => u.connectionStatus === 'pending_sent')
+            .map((u) => u.id)
+        )
+      );
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || !isMountedRef.current) {
+        return;
+      }
+      setErrorMessage(
+        err?.message || 'Unable to search users right now. Please try again.'
+      );
+    } finally {
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoading(false);
+      }
+    }
+  }, []);
+
+  // Debounced live search when query changes
+  useEffect(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      executeSearch(searchQuery);
+    }, 250);
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [searchQuery, executeSearch]);
+
+  // Handler for Add Friend action button persisted via POST /api/friends/requests
   const handleAddFriend = useCallback(
-    (user: DiscoverableUser) => {
-      // 1. Add user ID to pending set
-      setPendingUserIds((prev) => {
-        const next = new Set(prev);
-        next.add(user.id);
-        return next;
-      });
+    async (user: DiscoverableUser) => {
+      if (submittingUserId) return;
 
-      // 2. Set submission feedback banner target
-      setFeedbackUser(user);
+      setSubmittingUserId(user.id);
+      setErrorMessage(null);
       setStatusMessage(null);
 
-      // 3. Dispatch to mock store and update sent requests count
-      sendFriendRequest(user);
-      setSentRequestsCount(getSentRequestsCount());
+      try {
+        const createdRequest = await friendsService.sendFriendRequest(user.id);
+        if (!isMountedRef.current) return;
 
-      // 4. Trigger external callback if passed
-      onAddFriend?.(user);
+        setPendingUserIds((prev) => {
+          const next = new Set(prev);
+          next.add(user.id);
+          return next;
+        });
+        setMatchingUsers((prev) =>
+          prev.map((u) =>
+            u.id === user.id ? { ...u, connectionStatus: 'pending_sent' } : u
+          )
+        );
+        setFeedbackUser(user);
+        setSentRequestsCount((prev) => prev + 1);
+        onAddFriend?.(user, createdRequest);
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        setErrorMessage(
+          err?.message || `Failed to send friend request to ${user.name}.`
+        );
+      } finally {
+        if (isMountedRef.current) {
+          setSubmittingUserId(null);
+        }
+      }
     },
-    [onAddFriend]
+    [onAddFriend, submittingUserId]
   );
 
   // Handler when clicking an already Pending button
@@ -265,11 +357,37 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
             </View>
           )}
 
-          {/* ================= 6. MATCHING USERS LIST OR NO-RESULTS STATE ================= */}
-          {matchingUsers.length > 0 ? (
+          {/* API Error Banner with Retry */}
+          {errorMessage && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+              <TouchableOpacity
+                style={styles.retryPill}
+                onPress={() => executeSearch(searchQuery)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Retry search"
+              >
+                <Text style={styles.retryPillText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* ================= 6. MATCHING USERS LIST OR LOADING / NO-RESULTS STATE ================= */}
+          {isLoading ? (
+            <View style={styles.loadingCard}>
+              <ActivityIndicator size="small" color={COLORS.darkGreen} />
+              <Text style={styles.loadingText}>Searching people...</Text>
+            </View>
+          ) : matchingUsers.length > 0 ? (
             <View style={styles.userListContainer}>
               {matchingUsers.map((user) => {
-                const isPending = pendingUserIds.has(user.id);
+                const isPending =
+                  pendingUserIds.has(user.id) ||
+                  user.connectionStatus === 'pending_sent';
+                const isConnected = user.connectionStatus === 'connected';
+                const isIncoming = user.connectionStatus === 'pending_received';
+                const isSubmittingThisUser = submittingUserId === user.id;
 
                 return (
                   <View key={user.id} style={styles.userRow}>
@@ -289,8 +407,26 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                       </Text>
                     </View>
 
-                    {/* Action Button: Pending Status (FS-03) or + Add friend (FS-02) */}
-                    {isPending ? (
+                    {/* Action Button based on live connectionStatus */}
+                    {isConnected ? (
+                      <View style={styles.connectedBadge}>
+                        <Text style={styles.connectedBadgeText}>Friends</Text>
+                      </View>
+                    ) : isIncoming ? (
+                      <TouchableOpacity
+                        style={styles.pendingButton}
+                        onPress={() =>
+                          setStatusMessage(
+                            `${user.name} already sent you a friend request. Check Received Requests to accept.`
+                          )
+                        }
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Incoming request from ${user.name}`}
+                      >
+                        <Text style={styles.pendingButtonText}>Requested</Text>
+                      </TouchableOpacity>
+                    ) : isPending ? (
                       <TouchableOpacity
                         style={styles.pendingButton}
                         onPress={() => handlePressPending(user)}
@@ -304,11 +440,16 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                       <TouchableOpacity
                         style={styles.addFriendButton}
                         onPress={() => handleAddFriend(user)}
+                        disabled={Boolean(submittingUserId)}
                         activeOpacity={0.75}
                         accessibilityRole="button"
                         accessibilityLabel={`Add friend ${user.name}`}
                       >
-                        <Text style={styles.addFriendButtonText}>+ Add friend</Text>
+                        {isSubmittingThisUser ? (
+                          <ActivityIndicator size="small" color="#102A18" />
+                        ) : (
+                          <Text style={styles.addFriendButtonText}>+ Add friend</Text>
+                        )}
                       </TouchableOpacity>
                     )}
                   </View>
@@ -367,7 +508,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
           <View style={styles.footerNoteSection}>
             <View style={styles.footerDivider} />
 
-            {pendingUserIds.size > 0 ? (
+            {sentRequestsCount > 0 || pendingUserIds.size > 0 ? (
               <View style={styles.pendingFooterContainer}>
                 <Text style={styles.pendingHelperText}>
                   Pending means you’re waiting for their response
@@ -763,5 +904,67 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#1B2C1E',
     textAlign: 'center',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 16,
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#642420',
+    lineHeight: 17,
+  },
+  retryPill: {
+    backgroundColor: '#7A2E29',
+    borderRadius: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.white,
+  },
+  loadingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 24,
+    marginBottom: 20,
+    borderRadius: 12,
+    backgroundColor: 'rgba(91, 105, 85, 0.08)',
+  },
+  loadingText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.darkGreen,
+  },
+  connectedBadge: {
+    backgroundColor: 'rgba(91, 105, 85, 0.16)',
+    borderWidth: 1,
+    borderColor: COLORS.friendsOliveText,
+    borderRadius: 2,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    minWidth: 96,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connectedBadgeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.darkGreen,
   },
 });

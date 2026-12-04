@@ -1,29 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
-  View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Modal, TextInput
+  View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Modal, TextInput, ActivityIndicator
 } from 'react-native';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
-import { FriendGroup, Friend } from '../types/friends';
+import { FriendGroup, FriendGroupItem, Friend } from '../types/friends';
+import { friendsService } from '../services/friendsService';
 
 interface FriendGroupDetailsScreenProps {
   group: FriendGroup;
+  connectedFriends?: Friend[];
+  onGroupUpdated?: (updatedGroup: FriendGroupItem) => void;
   onBack: () => void;
 }
 
-const CONNECTED_FRIENDS_LIST: Friend[] = [
-  { id: 'm1', fullName: 'Nhaka Kai P. Agod', username: '@kai_pagod' },
-  { id: 'm2', fullName: 'Aque Naman M. Una', username: '@naman.aque' },
-  { id: 'm3', fullName: 'Lalah Mohb', username: '@Lalah' },
-  { id: 'm4', fullName: 'Bernadette Buenvenida', username: '@berna' },
-  { id: 'm5', fullName: 'Andrei Manrique', username: '@andrei' },
-];
-
 export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> = ({ 
   group, 
+  connectedFriends = [],
+  onGroupUpdated,
   onBack 
 }) => {
   const [groupName, setGroupName] = useState(group.name);
   const [members, setMembers] = useState<Friend[]>(group.members);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Modal States
   const [isRenameModalVisible, setRenameModalVisible] = useState(false);
@@ -32,26 +31,89 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   const [memberToRemove, setMemberToRemove] = useState<Friend | null>(null);
   const [isAddModalVisible, setAddModalVisible] = useState(false);
 
-  const availableFriendsToAdd = CONNECTED_FRIENDS_LIST.filter(
+  useEffect(() => {
+    setGroupName(group.name);
+    setMembers(group.members);
+  }, [group]);
+
+  const availableFriendsToAdd = connectedFriends.filter(
     (friend) => !members.find((m) => m.id === friend.id)
   );
 
-  const handleConfirmRename = () => {
-    if (renameInput.trim().length > 0) {
-      setGroupName(renameInput.trim());
+  const handleConfirmRename = async () => {
+    const trimmed = renameInput.trim();
+    if (trimmed.length === 0 || isSubmitting) {
+      setRenameModalVisible(false);
+      return;
     }
-    setRenameModalVisible(false);
+
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      const updated = await friendsService.updateFriendGroup(group.id, {
+        name: trimmed,
+      });
+      setGroupName(updated.name);
+      if (updated.members) {
+        setMembers(updated.members);
+      }
+      onGroupUpdated?.(updated);
+      setRenameModalVisible(false);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to rename group. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleConfirmRemove = () => {
-    if (memberToRemove) {
-      setMembers(prevMembers => prevMembers.filter(m => m.id !== memberToRemove.id));
+  const handleConfirmRemove = async () => {
+    if (!memberToRemove || isSubmitting) {
+      setMemberToRemove(null);
+      return;
     }
-    setMemberToRemove(null);
+
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await friendsService.removeFriendGroupMember(group.id, memberToRemove.id);
+      const nextMembers = members.filter((m) => m.id !== memberToRemove.id);
+      setMembers(nextMembers);
+      onGroupUpdated?.({
+        id: group.id,
+        name: groupName,
+        memberIds: nextMembers.map((m) => m.id),
+        memberCount: nextMembers.length,
+        members: nextMembers,
+      });
+      setMemberToRemove(null);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to remove member. Please try again.');
+      setMemberToRemove(null);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleConfirmAdd = (friendToAdd: Friend) => {
-    setMembers(prevMembers => [...prevMembers, friendToAdd]);
+  const handleConfirmAdd = async (friendToAdd: Friend) => {
+    if (isSubmitting) return;
+
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      const updated = await friendsService.addFriendGroupMembers(group.id, [
+        friendToAdd.id,
+      ]);
+      const nextMembers = updated.members ?? [...members, friendToAdd];
+      setMembers(nextMembers);
+      onGroupUpdated?.({
+        ...updated,
+        members: nextMembers,
+      });
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to add member. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const getFirstName = (fullName: string) => fullName.split(' ')[0];
@@ -76,6 +138,18 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
             <Text style={styles.memberCount}>{members.length} members</Text>
           </View>
           <View style={styles.divider} />
+
+          {/* API ERROR BANNER */}
+          {actionError && (
+            <TouchableOpacity
+              style={styles.errorBanner}
+              onPress={() => setActionError(null)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.errorBannerText}>{actionError}</Text>
+              <Text style={styles.errorDismissText}>Dismiss</Text>
+            </TouchableOpacity>
+          )}
 
           {/* ACTION BUTTONS */}
           <View style={styles.actionButtonsContainer}>
@@ -141,10 +215,22 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
               {memberToRemove ? getFirstName(memberToRemove.fullName) : ''} will be removed from {groupName}. You will still remain connected as friends and can add them back to the group later.
             </Text>
             
-            <TouchableOpacity style={styles.modalPrimaryBtn} onPress={handleConfirmRemove}>
-              <Text style={styles.modalPrimaryBtnText}>Remove member</Text>
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
+              onPress={handleConfirmRemove}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.modalPrimaryBtnText}>Remove member</Text>
+              )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => setMemberToRemove(null)}>
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
+              onPress={() => setMemberToRemove(null)}
+              disabled={isSubmitting}
+            >
               <Text style={styles.modalSecondaryBtnText}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -160,14 +246,27 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
               style={styles.modalInput}
               value={renameInput}
               onChangeText={setRenameInput}
+              editable={!isSubmitting}
               autoFocus
               maxLength={30}
             />
             
-            <TouchableOpacity style={styles.modalPrimaryBtn} onPress={handleConfirmRename}>
-              <Text style={styles.modalPrimaryBtnText}>Save Changes</Text>
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
+              onPress={handleConfirmRename}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.modalPrimaryBtnText}>Save Changes</Text>
+              )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => setRenameModalVisible(false)}>
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
+              onPress={() => setRenameModalVisible(false)}
+              disabled={isSubmitting}
+            >
               <Text style={styles.modalSecondaryBtnText}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -192,6 +291,7 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
                     <TouchableOpacity 
                       style={styles.modalAddBtn} 
                       onPress={() => handleConfirmAdd(friend)}
+                      disabled={isSubmitting}
                     >
                       <Text style={styles.modalAddBtnText}>Add</Text>
                     </TouchableOpacity>
@@ -202,7 +302,11 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
               <Text style={styles.modalBody}>All your connected friends are already in this group!</Text>
             )}
 
-            <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => setAddModalVisible(false)}>
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
+              onPress={() => setAddModalVisible(false)}
+              disabled={isSubmitting}
+            >
               <Text style={styles.modalSecondaryBtnText}>Done</Text>
             </TouchableOpacity>
           </View>
@@ -342,5 +446,30 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_700Bold',
     fontSize: 11,
     color: '#FFFFFF',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginHorizontal: 24,
+    marginTop: 14,
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 12.5,
+    color: '#642420',
+  },
+  errorDismissText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 12,
+    color: '#7A2E29',
   },
 });

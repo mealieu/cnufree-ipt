@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Platform,
   StatusBar as RNStatusBar,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { COLORS } from '../constants/colors';
@@ -16,20 +17,18 @@ import { FONTS } from '../constants/typography';
 import {
   FriendsScreenProps,
   ConnectedFriend,
+  DiscoverableUser,
   FriendRequestItem,
   FriendRequestDirection,
   FriendGroupItem,
+  FriendGroup,
 } from '../types/friends';
 import { FriendAvailability } from '../types/dashboard';
 import {
-  INITIAL_CONNECTED_FRIENDS,
-  EXTENDED_CONNECTED_FRIENDS,
-  INITIAL_RECEIVED_REQUESTS,
-  INITIAL_SENT_REQUESTS,
-  INITIAL_FRIEND_GROUPS,
   filterConnectedFriends,
   filterFriendGroups,
 } from '../mock/friendsData';
+import { friendsService } from '../services/friendsService';
 import { FriendsSearchBar } from '../components/friends/FriendsSearchBar';
 import { ConnectedFriendsSection } from '../components/friends/ConnectedFriendsSection';
 import { ConnectedFriendsList } from '../components/friends/ConnectedFriendsList';
@@ -43,8 +42,6 @@ import { FriendScheduleScreen } from './FriendScheduleScreen';
 import { ReceivedFriendRequestsScreen } from './ReceivedFriendRequestsScreen';
 import { FriendSearchScreen } from './FriendSearchScreen';
 import { FriendGroupDetailsScreen } from './FriendGroupDetailsScreen';
-import { MOCK_FRIEND_GROUPS } from '../mock/friendsData';
-import { FriendGroup } from '../types/friends';
 
 
 export const FriendsScreen: React.FC<FriendsScreenProps> = ({
@@ -70,6 +67,8 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     useState<FriendRequestDirection | null>(null);
   const [isManagingGroups, setIsManagingGroups] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   // Schedule Navigation State (when viewing a connected friend's schedule)
@@ -79,25 +78,78 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   // TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
   const [isViewingReceivedScreen, setIsViewingReceivedScreen] = useState<boolean>(false);
 
-  // Live collections for friend requests and connected friends (FS-05 connection state updates)
-  const [connectedFriends, setConnectedFriends] =
-    useState<ConnectedFriend[]>(INITIAL_CONNECTED_FRIENDS);
-  const [receivedRequests, setReceivedRequests] =
-    useState<FriendRequestItem[]>(INITIAL_RECEIVED_REQUESTS);
+  // Live collections fetched from backend APIs (/api/friends, /api/groups)
+  const [connectedFriends, setConnectedFriends] = useState<ConnectedFriend[]>([]);
+  const [receivedRequests, setReceivedRequests] = useState<FriendRequestItem[]>([]);
 
   // Friend Search Navigation State (FS-02)
   const [isFindFriendsOpen, setIsFindFriendsOpen] = useState<boolean>(false);
 
-  const [sentRequests] = useState(INITIAL_SENT_REQUESTS);
-  const [friendGroups, setFriendGroups] =
-    useState<FriendGroupItem[]>(INITIAL_FRIEND_GROUPS);
+  const [sentRequests, setSentRequests] = useState<FriendRequestItem[]>([]);
+  const [friendGroups, setFriendGroups] = useState<FriendGroupItem[]>([]);
   const [isCreateGroupModalVisible, setIsCreateGroupModalVisible] =
     useState<boolean>(false);
 
+  // Lifecycle refs to prevent stale updates after unmount
+  const isMountedRef = useRef<boolean>(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const loadFriendsData = useCallback(
+    async (options?: { isRefresh?: boolean }) => {
+      const isRefresh = options?.isRefresh === true;
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (isRefresh) {
+        setRefreshing(true);
+      }
+      setLoadError(null);
+
+      try {
+        const result = await friendsService.fetchFriendsOverview(controller.signal);
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        setConnectedFriends(result.connectedFriends);
+        setReceivedRequests(result.receivedRequests);
+        setSentRequests(result.sentRequests);
+        setFriendGroups(result.friendGroups);
+        setLoadError(result.errorMessage);
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMountedRef.current) {
+          return;
+        }
+        setLoadError(
+          err?.message || 'Unable to load friends right now. Pull down to retry.'
+        );
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsInitialLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    loadFriendsData({ isRefresh: false });
+
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, [loadFriendsData]);
+
   // Active source list of connected friends
   const baseConnectedFriends = useMemo(() => {
-    return showAllFriends ? EXTENDED_CONNECTED_FRIENDS : connectedFriends;
-  }, [showAllFriends, connectedFriends]);
+    return connectedFriends;
+  }, [connectedFriends]);
 
   // Filtered connected friends based on search query & selected group
   const filteredFriends = useMemo(() => {
@@ -115,11 +167,8 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
 
   // Pull-to-refresh handler
   const handleRefresh = useCallback(() => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 500);
-  }, []);
+    loadFriendsData({ isRefresh: true });
+  }, [loadFriendsData]);
 
   // Handlers
   const handlePressAddFriend = useCallback(() => {
@@ -181,14 +230,26 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         return;
       }
 
-      const detailedGroup = MOCK_FRIEND_GROUPS.find(g => g.name === group.name);
-      if (detailedGroup) {
-        setSelectedGroup(detailedGroup);
-      }
+      const resolvedMembers =
+        group.members && group.members.length > 0
+          ? group.members
+          : connectedFriends
+              .filter((f) => group.memberIds.includes(f.id))
+              .map((f) => ({
+                id: f.id,
+                fullName: f.name,
+                username: f.username,
+              }));
+
+      setSelectedGroup({
+        id: group.id,
+        name: group.name,
+        members: resolvedMembers,
+      });
 
       setSelectedGroupId((prev) => (prev === group.id ? null : group.id));
     },
-    [onOpenManageGroups, isManagingGroups]
+    [onOpenManageGroups, isManagingGroups, connectedFriends]
   );
 
   const handlePressCreateGroup = useCallback(() => {
@@ -199,26 +260,26 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     setIsCreateGroupModalVisible(true);
   }, [onOpenCreateGroup]);
 
-  // Handler for group creation submission (FS-07)
+  // Handler for group creation submission persisted via POST /api/groups
   const handleCreateGroup = useCallback(
-    (newGroup: { name: string; color?: string; memberIds: string[] }) => {
-      const newGroupItem: FriendGroupItem = {
-        id: `fg-${Date.now()}`,
+    async (newGroup: { name: string; color?: string; memberIds: string[] }) => {
+      const createdGroup = await friendsService.createFriendGroup({
         name: newGroup.name,
         memberIds: newGroup.memberIds,
-        memberCount: newGroup.memberIds.length,
-        isFeatured: true,
-      };
+      });
 
-      setFriendGroups((prev) => [newGroupItem, ...prev]);
+      setFriendGroups((prev) => [createdGroup, ...prev]);
 
-      if (newGroup.memberIds.length > 0) {
+      if (createdGroup.memberIds.length > 0) {
         setConnectedFriends((prev) =>
           prev.map((f) => {
-            if (newGroup.memberIds.includes(f.id)) {
+            if (createdGroup.memberIds.includes(f.id)) {
+              const existing = f.groupIds || [];
               return {
                 ...f,
-                groupIds: [...(f.groupIds || []), newGroupItem.id],
+                groupIds: existing.includes(createdGroup.id)
+                  ? existing
+                  : [...existing, createdGroup.id],
               };
             }
             return f;
@@ -226,12 +287,87 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         );
       }
 
-      setFeedbackBanner(`Friend group "${newGroup.name}" created successfully!`);
+      setFeedbackBanner(
+        `Friend group "${createdGroup.name}" created successfully!`
+      );
     },
     []
   );
 
-  // Handlers for Acceptance and Decline state updates (FS-05)
+  // Handler for updating a group after FriendGroupDetailsScreen persists to backend
+  const handleGroupUpdated = useCallback((updatedGroup: FriendGroupItem) => {
+    setFriendGroups((prev) =>
+      prev.map((g) => (g.id === updatedGroup.id ? updatedGroup : g))
+    );
+    setConnectedFriends((prev) =>
+      prev.map((f) => {
+        const isMember = updatedGroup.memberIds.includes(f.id);
+        const existing = f.groupIds || [];
+        if (isMember && !existing.includes(updatedGroup.id)) {
+          return { ...f, groupIds: [...existing, updatedGroup.id] };
+        }
+        if (!isMember && existing.includes(updatedGroup.id)) {
+          return {
+            ...f,
+            groupIds: existing.filter((id) => id !== updatedGroup.id),
+          };
+        }
+        return f;
+      })
+    );
+    setSelectedGroup({
+      id: updatedGroup.id,
+      name: updatedGroup.name,
+      members: updatedGroup.members || [],
+    });
+  }, []);
+
+  // Handler for removing a friend via DELETE /api/friends/:friendId
+  const handleRemoveFriend = useCallback(
+    async (friend: ConnectedFriend | FriendAvailability) => {
+      try {
+        setLoadError(null);
+        await friendsService.removeFriend(friend.id);
+        setConnectedFriends((prev) => prev.filter((f) => f.id !== friend.id));
+        setFriendGroups((prev) =>
+          prev.map((g) => {
+            if (!g.memberIds.includes(friend.id)) return g;
+            const nextMemberIds = g.memberIds.filter((id) => id !== friend.id);
+            const nextMembers = g.members?.filter((m) => m.id !== friend.id);
+            return {
+              ...g,
+              memberIds: nextMemberIds,
+              memberCount: nextMemberIds.length,
+              members: nextMembers,
+            };
+          })
+        );
+        setFeedbackBanner(`Removed ${friend.name} from your friends.`);
+      } catch (err: any) {
+        setLoadError(
+          err?.message || `Unable to remove ${friend.name}. Please try again.`
+        );
+      }
+    },
+    []
+  );
+
+  // Handler for adding a friend from FriendSearchScreen (persisted via POST /api/friends/requests)
+  const handleAddFriendFromSearch = useCallback(
+    (user: DiscoverableUser, createdRequest?: FriendRequestItem) => {
+      if (createdRequest) {
+        setSentRequests((prev) => {
+          if (prev.some((r) => r.id === createdRequest.id)) return prev;
+          return [createdRequest, ...prev];
+        });
+      } else {
+        loadFriendsData({ isRefresh: false });
+      }
+    },
+    [loadFriendsData]
+  );
+
+  // Handlers for Acceptance and Decline state updates (persisted via /api/friends/requests/:id/*)
   const handleAcceptFriendRequest = useCallback(
     (requestId: string, newConnectedFriend?: ConnectedFriend) => {
       setReceivedRequests((prev) =>
@@ -248,17 +384,22 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           `Connected with ${newConnectedFriend.name}! They now appear in your Connected Friends.`
         );
       }
+      loadFriendsData({ isRefresh: false });
     },
-    []
+    [loadFriendsData]
   );
 
-  const handleDeclineFriendRequest = useCallback((requestId: string) => {
-    setReceivedRequests((prev) =>
-      prev.map((r) =>
-        r.id === requestId ? { ...r, status: 'declined' as const } : r
-      )
-    );
-  }, []);
+  const handleDeclineFriendRequest = useCallback(
+    (requestId: string) => {
+      setReceivedRequests((prev) =>
+        prev.map((r) =>
+          r.id === requestId ? { ...r, status: 'declined' as const } : r
+        )
+      );
+      loadFriendsData({ isRefresh: false });
+    },
+    [loadFriendsData]
+  );
 
   const handleUndoFriendRequest = useCallback(
     (requestId: string) => {
@@ -273,6 +414,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           prev.filter(
             (f) =>
               f.username !== targetReq.username &&
+              f.id !== targetReq.senderId &&
               f.id !== `cf-${targetReq.id}` &&
               f.name !== targetReq.name
           )
@@ -295,6 +437,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
             setSelectedScheduleFriend(scheduleProfile);
           }
         }}
+        onRemoveFriend={handleRemoveFriend}
         onBack={() => setIsViewingAllConnectedList(false)}
         onNavigateTab={(tab) => {
           setIsViewingAllConnectedList(false);
@@ -344,7 +487,9 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   if (isFindFriendsOpen) {
     return (
       <FriendSearchScreen
-        initialQuery={searchQuery || 'Mariah'}
+        initialQuery={searchQuery}
+        sentCount={sentRequests.length}
+        onAddFriend={handleAddFriendFromSearch}
         onBack={() => {
           setIsFindFriendsOpen(false);
           setSearchQuery('');
@@ -367,7 +512,10 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     return (
       <ReceivedFriendRequestsScreen
         requests={receivedRequests}
+        sentRequests={sentRequests}
+        sentCount={sentRequests.length}
         connectedFriends={connectedFriends}
+        onRefreshRequests={() => loadFriendsData({ isRefresh: true })}
         onBack={() => setIsViewingReceivedScreen(false)}
         onNavigateTab={(tab) => {
           setIsViewingReceivedScreen(false);
@@ -390,8 +538,14 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
 
   if (selectedGroup) {
     return (
-      <FriendGroupDetailsScreen 
-        group={selectedGroup} 
+      <FriendGroupDetailsScreen
+        group={selectedGroup}
+        connectedFriends={connectedFriends.map((f) => ({
+          id: f.id,
+          fullName: f.name,
+          username: f.username,
+        }))}
+        onGroupUpdated={handleGroupUpdated}
         onBack={() => setSelectedGroup(null)}
       />
     );
@@ -422,6 +576,22 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
             <Text style={styles.headerSubtitle}>Your people and groups</Text>
           </View>
 
+          {/* Non-crashing Error Banner with Retry */}
+          {loadError && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryPill}
+                onPress={() => loadFriendsData({ isRefresh: false })}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading friends"
+              >
+                <Text style={styles.retryPillText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Optional Feedback Banner */}
           {feedbackBanner && (
             <TouchableOpacity
@@ -432,6 +602,14 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
               <Text style={styles.feedbackBannerText}>{feedbackBanner}</Text>
               <Text style={styles.feedbackDismissText}>Dismiss</Text>
             </TouchableOpacity>
+          )}
+
+          {/* Initial Loading Indicator */}
+          {isInitialLoading && (
+            <View style={styles.loadingBanner}>
+              <ActivityIndicator size="small" color={COLORS.darkGreen} />
+              <Text style={styles.loadingBannerText}>Loading your friends...</Text>
+            </View>
           )}
 
           {/* 2. Functional Search Bar & Add Friend Action Button (FS-01 / FS-02) */}
@@ -575,6 +753,52 @@ const styles = StyleSheet.create({
   feedbackDismissText: {
     fontFamily: FONTS.bold,
     fontSize: 12.5,
+    color: COLORS.darkGreen,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 16,
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#642420',
+    lineHeight: 17,
+  },
+  retryPill: {
+    backgroundColor: '#7A2E29',
+    borderRadius: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.white,
+  },
+  loadingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    marginBottom: 16,
+    borderRadius: 10,
+    backgroundColor: 'rgba(91, 105, 85, 0.08)',
+  },
+  loadingBannerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 13.5,
     color: COLORS.darkGreen,
   },
   findFriendsBanner: {
