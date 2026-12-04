@@ -14,7 +14,8 @@ import { formatTimeRange } from '../../utils/dashboardTime';
 
 interface AvailabilityTimelineSliderProps {
   friends?: FriendAvailability[];
-  onPeriodChange?: (period: TimeSlotTimeline) => void;
+  activePeriodIndex?: number;
+  onPeriodChange?: (period: TimeSlotTimeline, index: number) => void;
 }
 
 interface DensitySegment {
@@ -62,9 +63,14 @@ function isFriendFreeInSlice(
 
 export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProps> = ({
   friends = [],
+  activePeriodIndex,
   onPeriodChange,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [internalIndex, setInternalIndex] = useState(0);
+  const currentIndex =
+    activePeriodIndex !== undefined
+      ? Math.max(0, Math.min(activePeriodIndex, TIMELINE_PERIODS.length - 1))
+      : internalIndex;
   const currentPeriod = TIMELINE_PERIODS[currentIndex] || TIMELINE_PERIODS[0];
 
   const computableFriends = useMemo(
@@ -139,14 +145,18 @@ export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProp
 
   const handlePrev = () => {
     const nextIdx = currentIndex === 0 ? TIMELINE_PERIODS.length - 1 : currentIndex - 1;
-    setCurrentIndex(nextIdx);
-    onPeriodChange?.(TIMELINE_PERIODS[nextIdx]);
+    if (activePeriodIndex === undefined) {
+      setInternalIndex(nextIdx);
+    }
+    onPeriodChange?.(TIMELINE_PERIODS[nextIdx], nextIdx);
   };
 
   const handleNext = () => {
     const nextIdx = (currentIndex + 1) % TIMELINE_PERIODS.length;
-    setCurrentIndex(nextIdx);
-    onPeriodChange?.(TIMELINE_PERIODS[nextIdx]);
+    if (activePeriodIndex === undefined) {
+      setInternalIndex(nextIdx);
+    }
+    onPeriodChange?.(TIMELINE_PERIODS[nextIdx], nextIdx);
   };
 
   const rangeLabel = formatTimeRange(currentPeriod.startHour, currentPeriod.endHour);

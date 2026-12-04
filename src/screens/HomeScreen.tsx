@@ -31,7 +31,6 @@ import {
 } from '../components/dashboard/DashboardModals';
 import {
   filterFriendsByGroup,
-  TimeSlotTimeline,
   TIMELINE_PERIODS,
 } from '../mock/dashboardData';
 import {
@@ -77,8 +76,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
   const [friendsList, setFriendsList] = useState<FriendAvailability[]>([]);
   const [bestWindow, setBestWindow] = useState<BestWindow | null>(null);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
-  const [activeTimelinePeriod, setActiveTimelinePeriod] =
-    useState<TimeSlotTimeline>(TIMELINE_PERIODS[0]);
+  const [activeTimelineIndex, setActiveTimelineIndex] = useState<number>(0);
+  const activeTimelinePeriod =
+    TIMELINE_PERIODS[activeTimelineIndex] || TIMELINE_PERIODS[0];
 
   // Request Status State
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
@@ -274,6 +274,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
   }
 
   if (viewingSchedulePerson === 'me') {
+    const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+    const todayDayKey = dayKeys[new Date().getDay()] || 'mon';
     return (
       <PersonalScheduleScreen
         onBack={() => setViewingSchedulePerson(null)}
@@ -281,6 +283,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
           setViewingSchedulePerson(null);
           setActiveTab(tab);
         }}
+        initialDateKey={todayDayKey}
       />
     );
   }
@@ -289,6 +292,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
     return (
       <FriendScheduleScreen
         friend={viewingSchedulePerson}
+        initialDate={new Date()}
         onBack={() => setViewingSchedulePerson(null)}
         onNavigateTab={(tab) => {
           setViewingSchedulePerson(null);
@@ -370,7 +374,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
           {/* 5. Friends' Availability Timeline Slider */}
           <AvailabilityTimelineSlider
             friends={filteredFriends}
-            onPeriodChange={(period) => setActiveTimelinePeriod(period)}
+            activePeriodIndex={activeTimelineIndex}
+            onPeriodChange={(_period, index) => setActiveTimelineIndex(index)}
           />
 
           {/* 6. Best Window Today Recommendation Card */}

@@ -175,9 +175,10 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 /**
- * Converts today's raw schedule entries into proportional timeline segments across 8:00 AM – 9:00 PM.
- * Returns `[]` strictly when the user has zero scheduled activities today so `ScheduleSummaryCard`
- * renders its empty state cleanly.
+ * [HS-04] Converts today's raw schedule entries into proportional timeline segments across at least 8:00 AM – 9:00 PM
+ * (expanding bounds if entries exist earlier/later). Uses minute-level interval sweeping so busy/class blocks
+ * split or override overlapping open/free intervals instead of being dropped by a linear cursor.
+ * Returns `[]` strictly when the user has zero scheduled activities today.
  */
 export function buildTodayTimelineActivities(
   rawEntries: Array<{
@@ -193,67 +194,120 @@ export function buildTodayTimelineActivities(
     return [];
   }
 
-  const valid = rawEntries
-    .filter((entry) => entry.endHour > entry.startHour)
-    .sort((a, b) => a.startHour - b.startHour || a.endHour - b.endHour);
+  const normalized = rawEntries
+    .map((entry, idx) => {
+      const startMin = Math.round(entry.startHour * 60);
+      const endMin = Math.round(entry.endHour * 60);
+      return {
+        ...entry,
+        startMin,
+        endMin,
+        order: idx,
+      };
+    })
+    .filter((entry) => entry.endMin > entry.startMin);
 
-  if (valid.length === 0) {
+  if (normalized.length === 0) {
     return [];
   }
 
-  const minBound = Math.min(DAY_TIMELINE_START, valid[0].startHour);
-  const maxBound = Math.max(
-    DAY_TIMELINE_END,
-    valid[valid.length - 1].endHour
+  const defaultStartMin = Math.round(DAY_TIMELINE_START * 60);
+  const defaultEndMin = Math.round(DAY_TIMELINE_END * 60);
+  const minBoundMin = Math.min(
+    defaultStartMin,
+    ...normalized.map((e) => e.startMin)
+  );
+  const maxBoundMin = Math.max(
+    defaultEndMin,
+    ...normalized.map((e) => e.endMin)
   );
 
-  const segments: ScheduleActivity[] = [];
-  let cursor = minBound;
+  const boundarySet = new Set<number>([minBoundMin, maxBoundMin]);
+  for (const entry of normalized) {
+    boundarySet.add(entry.startMin);
+    boundarySet.add(entry.endMin);
+  }
+  const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
 
-  valid.forEach((entry, index) => {
-    const segStart = Math.max(cursor, entry.startHour);
-    const segEnd = entry.endHour;
-
-    if (segStart > cursor + 0.01) {
-      segments.push({
-        id: `free-gap-${index}-${cursor}`,
-        title: 'Free / Open Time',
-        startTime: formatStandardTime(cursor),
-        endTime: formatStandardTime(segStart),
-        startHour: cursor,
-        endHour: segStart,
-        isBusy: false,
-      });
-    }
-
-    if (segEnd > segStart) {
-      segments.push({
-        id: entry.id,
-        title: entry.title,
-        startTime: formatStandardTime(segStart),
-        endTime: formatStandardTime(segEnd),
-        startHour: segStart,
-        endHour: segEnd,
-        room: entry.room || undefined,
-        isBusy: entry.isBusy,
-      });
-      cursor = Math.max(cursor, segEnd);
-    }
-  });
-
-  if (cursor < maxBound - 0.01) {
-    segments.push({
-      id: `free-gap-end-${cursor}`,
-      title: 'Free / Open Time',
-      startTime: formatStandardTime(cursor),
-      endTime: formatStandardTime(maxBound),
-      startHour: cursor,
-      endHour: maxBound,
-      isBusy: false,
-    });
+  interface RawSlice {
+    sourceKey: string;
+    entryId: string;
+    title: string;
+    room?: string;
+    isBusy: boolean;
+    startMin: number;
+    endMin: number;
   }
 
-  return segments;
+  const slices: RawSlice[] = [];
+
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const sMin = boundaries[i];
+    const eMin = boundaries[i + 1];
+    if (eMin <= sMin) continue;
+
+    const covering = normalized.filter(
+      (entry) => entry.startMin <= sMin && entry.endMin >= eMin
+    );
+
+    let winner: RawSlice;
+    if (covering.length === 0) {
+      winner = {
+        sourceKey: 'free-gap',
+        entryId: `free-gap-${sMin}`,
+        title: 'Free / Open Time',
+        isBusy: false,
+        startMin: sMin,
+        endMin: eMin,
+      };
+    } else {
+      // Priority: busy blocks override free blocks, then narrower/nested entries, then later entries
+      covering.sort((a, b) => {
+        if (a.isBusy !== b.isBusy) return a.isBusy ? -1 : 1;
+        const durDiff = a.endMin - a.startMin - (b.endMin - b.startMin);
+        if (durDiff !== 0) return durDiff;
+        return b.order - a.order;
+      });
+      const top = covering[0];
+      winner = {
+        sourceKey: top.id,
+        entryId: top.id,
+        title: top.title,
+        room: top.room || undefined,
+        isBusy: top.isBusy,
+        startMin: sMin,
+        endMin: eMin,
+      };
+    }
+
+    const prev = slices[slices.length - 1];
+    if (prev && prev.sourceKey === winner.sourceKey && prev.endMin === winner.startMin) {
+      prev.endMin = winner.endMin;
+    } else {
+      slices.push(winner);
+    }
+  }
+
+  const seenIds = new Map<string, number>();
+
+  return slices.map((slice) => {
+    const count = seenIds.get(slice.entryId) ?? 0;
+    seenIds.set(slice.entryId, count + 1);
+    const uniqueId = count === 0 ? slice.entryId : `${slice.entryId}-part-${count}`;
+    const startHour = Math.round((slice.startMin / 60) * 100) / 100;
+    const endHour = Math.round((slice.endMin / 60) * 100) / 100;
+
+    return {
+      id: uniqueId,
+      title: slice.title,
+      startTime: formatStandardTime(startHour),
+      endTime: formatStandardTime(endHour),
+      startHour,
+      endHour,
+      room: slice.room,
+      isBusy: slice.isBusy,
+    };
+  });
 }
 
 /**

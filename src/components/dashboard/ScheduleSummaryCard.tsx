@@ -35,8 +35,23 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
 }) => {
   const [selectedActivity, setSelectedActivity] = useState<ScheduleActivity | null>(null);
 
-  const dayStartHour = windowStartHour;
-  const dayEndHour = windowEndHour > windowStartHour ? windowEndHour : 21.0;
+  const baseStartHour = windowStartHour;
+  const baseEndHour = windowEndHour > windowStartHour ? windowEndHour : 21.0;
+  const isDefaultFullDay = baseStartHour === 8.0 && baseEndHour === 21.0;
+
+  // [HS-04] Expand Full Day bounds if any scheduled activity falls before 8:00 AM or after 9:00 PM
+  const { dayStartHour, dayEndHour } = useMemo(() => {
+    if (!isDefaultFullDay || !Array.isArray(activities) || activities.length === 0) {
+      return { dayStartHour: baseStartHour, dayEndHour: baseEndHour };
+    }
+    const minActivityStart = Math.min(...activities.map((a) => a.startHour));
+    const maxActivityEnd = Math.max(...activities.map((a) => a.endHour));
+    return {
+      dayStartHour: Math.min(baseStartHour, minActivityStart),
+      dayEndHour: Math.max(baseEndHour, maxActivityEnd),
+    };
+  }, [activities, baseStartHour, baseEndHour, isDefaultFullDay]);
+
   const totalHours = dayEndHour - dayStartHour;
 
   // Slice activities to the active timeline window so segments align with timeMarkers
@@ -57,6 +72,16 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
           endTime: formatStandardTime(a.endTime),
         };
       });
+  }, [activities, dayStartHour, dayEndHour]);
+
+  // Count busy classes outside the currently selected sub-window (when filtered)
+  const outOfWindowBusyCount = useMemo(() => {
+    if (!Array.isArray(activities) || activities.length === 0) {
+      return 0;
+    }
+    return activities.filter(
+      (a) => a.isBusy && (a.endHour <= dayStartHour || a.startHour >= dayEndHour)
+    ).length;
   }, [activities, dayStartHour, dayEndHour]);
 
   // Clear selected segment if it falls outside a newly selected timeline window
@@ -215,6 +240,9 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
           <View style={styles.footerRow}>
             <Text style={styles.helperText}>
               💡 Tap any segment above to inspect activity & room
+              {outOfWindowBusyCount > 0
+                ? ` · ${outOfWindowBusyCount} ${outOfWindowBusyCount === 1 ? 'class' : 'classes'} outside this window`
+                : ''}
             </Text>
           </View>
         </View>
@@ -240,9 +268,15 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
           </View>
 
           <View style={styles.emptyNoticeBox}>
-            <Text style={styles.emptyText}>No classes or activities scheduled today.</Text>
+            <Text style={styles.emptyText}>
+              {outOfWindowBusyCount > 0
+                ? `${outOfWindowBusyCount} ${outOfWindowBusyCount === 1 ? 'class' : 'classes'} scheduled outside this window.`
+                : 'No classes or activities scheduled today.'}
+            </Text>
             <Text style={styles.emptySubtext}>
-              You have completely open vacant time throughout the day!
+              {outOfWindowBusyCount > 0
+                ? 'Switch the slider back to Full Day or tap View full day to see all entries.'
+                : 'You have completely open vacant time throughout the day!'}
             </Text>
           </View>
         </View>
