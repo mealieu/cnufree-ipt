@@ -268,6 +268,8 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         memberIds: newGroup.memberIds,
       });
 
+      if (!isMountedRef.current) return;
+
       setFriendGroups((prev) => [createdGroup, ...prev]);
 
       if (createdGroup.memberIds.length > 0) {
@@ -328,6 +330,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
       try {
         setLoadError(null);
         await friendsService.removeFriend(friend.id);
+        if (!isMountedRef.current) return;
         setConnectedFriends((prev) => prev.filter((f) => f.id !== friend.id));
         setFriendGroups((prev) =>
           prev.map((g) => {
@@ -344,6 +347,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         );
         setFeedbackBanner(`Removed ${friend.name} from your friends.`);
       } catch (err: any) {
+        if (!isMountedRef.current) return;
         setLoadError(
           err?.message || `Unable to remove ${friend.name}. Please try again.`
         );

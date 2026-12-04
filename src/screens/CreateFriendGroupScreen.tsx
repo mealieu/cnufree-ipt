@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -40,6 +40,14 @@ export const CreateFriendGroupScreen: React.FC<CreateFriendGroupScreenProps> = (
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Normalize connected friends
   const normalizedFriends = useMemo(() => {
@@ -122,8 +130,11 @@ export const CreateFriendGroupScreen: React.FC<CreateFriendGroupScreenProps> = (
         })
       );
 
+      if (!isMountedRef.current) return;
+      setIsSubmitting(false);
       onBack?.();
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       const message =
         err instanceof Error
           ? err.message

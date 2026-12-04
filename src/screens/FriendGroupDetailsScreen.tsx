@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Modal, TextInput, ActivityIndicator
 } from 'react-native';
@@ -31,6 +31,15 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   const [memberToRemove, setMemberToRemove] = useState<Friend | null>(null);
   const [isAddModalVisible, setAddModalVisible] = useState(false);
 
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     setGroupName(group.name);
     setMembers(group.members);
@@ -53,6 +62,7 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       const updated = await friendsService.updateFriendGroup(group.id, {
         name: trimmed,
       });
+      if (!isMountedRef.current) return;
       setGroupName(updated.name);
       if (updated.members) {
         setMembers(updated.members);
@@ -60,9 +70,12 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       onGroupUpdated?.(updated);
       setRenameModalVisible(false);
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setActionError(err?.message || 'Failed to rename group. Please try again.');
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -76,6 +89,7 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
     setActionError(null);
     try {
       await friendsService.removeFriendGroupMember(group.id, memberToRemove.id);
+      if (!isMountedRef.current) return;
       const nextMembers = members.filter((m) => m.id !== memberToRemove.id);
       setMembers(nextMembers);
       onGroupUpdated?.({
@@ -87,10 +101,13 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       });
       setMemberToRemove(null);
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setActionError(err?.message || 'Failed to remove member. Please try again.');
       setMemberToRemove(null);
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -103,6 +120,7 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       const updated = await friendsService.addFriendGroupMembers(group.id, [
         friendToAdd.id,
       ]);
+      if (!isMountedRef.current) return;
       const nextMembers = updated.members ?? [...members, friendToAdd];
       setMembers(nextMembers);
       onGroupUpdated?.({
@@ -110,9 +128,12 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
         members: nextMembers,
       });
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setActionError(err?.message || 'Failed to add member. Please try again.');
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 

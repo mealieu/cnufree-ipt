@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -132,9 +132,30 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
   const [privateNoticeSlot, setPrivateNoticeSlot] =
     useState<ChronologicalScheduleSlot | null>(null);
 
+  const isMountedRef = useRef<boolean>(true);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleRetryLoad = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+
     setIsRetrying(true);
-    setTimeout(() => {
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      if (!isMountedRef.current) return;
       setIsRetrying(false);
       const now = new Date();
       const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
