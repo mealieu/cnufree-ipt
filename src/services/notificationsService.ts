@@ -178,6 +178,34 @@ function mapBackendNotification(
 
   const createdMs = Date.parse(row.createdAt);
   const createdAtOrder = Number.isNaN(createdMs) ? 0 : -createdMs;
+  const category = normalizeNotificationCategory(row.category, metadata);
+
+  const requestId =
+    typeof metadata.requestId === 'string' && metadata.requestId.length > 0
+      ? metadata.requestId
+      : null;
+
+  const rawRequestStatus = metadata.requestStatus;
+  const requestStatus: NotificationItem['requestStatus'] =
+    rawRequestStatus === 'pending' ||
+    rawRequestStatus === 'accepted' ||
+    rawRequestStatus === 'declined' ||
+    rawRequestStatus === 'cancelled'
+      ? rawRequestStatus
+      : category === 'friend_request_received'
+      ? 'pending'
+      : null;
+
+  let badgeLabel = row.badgeLabel || 'Notification';
+  if (category === 'friend_request_received') {
+    if (requestStatus === 'accepted') {
+      badgeLabel = 'Accepted';
+    } else if (requestStatus === 'declined') {
+      badgeLabel = 'Declined';
+    } else if (requestStatus === 'cancelled') {
+      badgeLabel = 'Cancelled';
+    }
+  }
 
   return {
     id: row.id,
@@ -186,12 +214,14 @@ function mapBackendNotification(
     actorInitials,
     actionText: row.actionText || row.title || 'sent you an update',
     detailText: row.detailText || actorUsername,
-    badgeLabel: row.badgeLabel || 'Notification',
-    category: normalizeNotificationCategory(row.category, metadata),
+    badgeLabel,
+    category,
     timestampLabel: row.timestampLabel || 'Just now',
     createdAtOrder,
     timeGroup: row.timeGroup || 'TODAY',
     isRead: Boolean(row.isRead),
+    requestId,
+    requestStatus,
     targetScreen: row.targetScreen || 'friends_list',
   };
 }

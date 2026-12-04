@@ -53,6 +53,8 @@ export interface NotificationItem {
   timeGroup: NotificationTimeGroup;
   isRead: boolean;
   mutualFriendsCount?: number;
+  requestId?: string | null;
+  requestStatus?: 'pending' | 'accepted' | 'declined' | 'cancelled' | null;
   targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list';
   linkedFriendProfile?: FriendAvailability;
   linkedFriendRequest?: FriendRequestItem;

@@ -127,8 +127,13 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
   // Fetch live notifications from GET /api/notifications
   const loadNotifications = useCallback(
-    async (options?: { isRefresh?: boolean; showSuccessToast?: boolean }) => {
+    async (options?: {
+      isRefresh?: boolean;
+      silent?: boolean;
+      showSuccessToast?: boolean;
+    }) => {
       const isRefresh = options?.isRefresh === true;
+      const silent = options?.silent === true;
       const showSuccessToast = options?.showSuccessToast === true;
 
       fetchAbortRef.current?.abort();
@@ -137,7 +142,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
       if (isRefresh) {
         setRefreshing(true);
-      } else {
+      } else if (!silent) {
         setScreenStatus('loading');
       }
 
@@ -173,12 +178,14 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           err?.message ||
           "Couldn't load notifications. Check your connection and try again.";
 
-        if (isRefresh) {
-          showToast({
-            variant: 'error',
-            title: 'Could not refresh notifications',
-            message: errorMessage,
-          });
+        if (isRefresh || silent) {
+          if (isRefresh) {
+            showToast({
+              variant: 'error',
+              title: 'Could not refresh notifications',
+              message: errorMessage,
+            });
+          }
         } else {
           setScreenStatus('error');
           setValidationErrors([
@@ -422,21 +429,37 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   if (isViewingFriendRequests) {
     return (
       <ReceivedFriendRequestsScreen
-        onBack={() => setIsViewingFriendRequests(false)}
+        onBack={() => {
+          setIsViewingFriendRequests(false);
+          void loadNotifications({ silent: true });
+        }}
         onNavigateTab={(tab) => {
           setIsViewingFriendRequests(false);
           onNavigateTab?.(tab);
         }}
         onAcceptRequest={(requestId, newFriend) => {
+          const matchedNotification = notifications.find(
+            (n) =>
+              n.requestId === requestId ||
+              n.linkedFriendRequest?.id === requestId
+          );
+
+          if (matchedNotification && !matchedNotification.isRead) {
+            void persistMarkAsRead(matchedNotification);
+          }
+
           setNotifications((prev) =>
             prev.map((n) =>
+              n.requestId === requestId ||
               n.linkedFriendRequest?.id === requestId
                 ? {
                     ...n,
                     isRead: true,
-                    category: 'friend_request_accepted',
-                    actionText: 'accepted your friend request',
-                    detailText: `${n.actorUsername} · Now in your Friends`,
+                    requestStatus: 'accepted',
+                    actionText: 'sent you a friend request',
+                    detailText: n.actorUsername
+                      ? `${n.actorUsername} · You accepted · Now in your Friends`
+                      : 'You accepted · Now in your Friends',
                     badgeLabel: 'Accepted',
                   }
                 : n
@@ -445,7 +468,43 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           showToast({
             variant: 'success',
             title: 'Friend request accepted',
-            message: `${newFriend?.name || 'Your friend'} is now in your Friends.`,
+            message: `${newFriend?.name || matchedNotification?.actorName || 'Your friend'} is now in your Friends.`,
+          });
+        }}
+        onDeclineRequest={(requestId) => {
+          const matchedNotification = notifications.find(
+            (n) =>
+              n.requestId === requestId ||
+              n.linkedFriendRequest?.id === requestId
+          );
+
+          if (matchedNotification && !matchedNotification.isRead) {
+            void persistMarkAsRead(matchedNotification);
+          }
+
+          setNotifications((prev) =>
+            prev.map((n) =>
+              n.requestId === requestId ||
+              n.linkedFriendRequest?.id === requestId
+                ? {
+                    ...n,
+                    isRead: true,
+                    requestStatus: 'declined',
+                    actionText: 'sent you a friend request',
+                    detailText: n.actorUsername
+                      ? `${n.actorUsername} · You declined this request`
+                      : 'You declined this request',
+                    badgeLabel: 'Declined',
+                  }
+                : n
+            )
+          );
+          showToast({
+            variant: 'info',
+            title: 'Friend request declined',
+            message: matchedNotification
+              ? `Declined friend request from ${matchedNotification.actorName}.`
+              : 'Friend request declined.',
           });
         }}
       />

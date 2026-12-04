@@ -18,7 +18,10 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   onToggleRead,
 }) => {
   const isUnread = !notification.isRead;
-  const isNoAccess = notification.category === 'no_access';
+  const isNoAccess =
+    notification.category === 'no_access' ||
+    notification.requestStatus === 'declined' ||
+    notification.requestStatus === 'cancelled';
 
   return (
     <View
