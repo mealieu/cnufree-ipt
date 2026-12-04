@@ -1,22 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Dimensions,
   Platform,
 } from 'react-native';
 import Svg, { Path, Circle, Rect, Line } from 'react-native-svg';
 import { FONTS } from '../../constants/typography';
-import { COLORS } from '../../constants/colors';
 import {
   DailyCalendarProps,
-  SharedCalendarFriend,
-  SharedScheduleItem,
-  OverlappingFreeWindow,
   ScheduleColorVariant,
 } from '../../types/sharedSchedule';
+import { formatDateKey, getLocalTodayDate } from '../../utils/sharedScheduleUtils';
 
 const HOUR_HEIGHT = 58;
 const START_HOUR = 8.0;
@@ -86,8 +82,30 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
   highlightFreeWindows = true,
   selectedWindowId,
 }) => {
-  // Current time position (reference: 10:15 AM = 10.25)
-  const currentTimeHour = 10.25;
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowTick(new Date());
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const isTodaySelected = useMemo(
+    () => dateKey === formatDateKey(getLocalTodayDate()),
+    [dateKey]
+  );
+
+  const currentTimeHour = useMemo(() => {
+    return nowTick.getHours() + nowTick.getMinutes() / 60;
+  }, [nowTick]);
+
+  const shouldShowCurrentTimeLine =
+    showCurrentTimeIndicator &&
+    isTodaySelected &&
+    currentTimeHour >= START_HOUR &&
+    currentTimeHour <= END_HOUR;
+
   const currentTimeTop = (currentTimeHour - START_HOUR) * HOUR_HEIGHT;
 
   // Separate all-free windows vs partial free windows
@@ -100,11 +118,27 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
     [overlappingWindows]
   );
 
-  // Check if every friend has zero classes today (Empty State)
+  // Check if all members have computable schedules and zero classes today (Empty State)
+  const allMembersComputable = useMemo(() => {
+    return friends.every(
+      (f) =>
+        !f.hasMissingSchedule &&
+        !f.isUnavailable &&
+        f.canViewSchedule !== false &&
+        f.scheduleState !== 'missing' &&
+        f.scheduleState !== 'unavailable'
+    );
+  }, [friends]);
+
   const totalClassesToday = useMemo(() => {
     return friends.reduce((acc, friend) => {
       const schedule = friend.scheduleByDate[dateKey] || [];
-      return acc + schedule.filter((s) => s.isBusy).length;
+      return (
+        acc +
+        schedule.filter(
+          (s) => s.isBusy && s.endHour > START_HOUR && s.startHour < END_HOUR
+        ).length
+      );
     }, 0);
   }, [friends, dateKey]);
 
@@ -226,7 +260,7 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
             No friends have been added to this group yet. Select another group to view shared schedules.
           </Text>
         </View>
-      ) : totalClassesToday === 0 ? (
+      ) : totalClassesToday === 0 && allMembersComputable ? (
         <View style={styles.emptyStateContainer}>
           <View style={styles.emptyIconCircle}>
             <Svg width={32} height={32} viewBox="0 0 24 24" fill="none">
@@ -285,8 +319,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
             {/* Overlapping All-Free Bands (SS-04 Visual Indicators) */}
             {highlightFreeWindows &&
               allFreeWindows.map((fw) => {
-                const top = (fw.startHour - START_HOUR) * HOUR_HEIGHT;
-                const height = (fw.endHour - fw.startHour) * HOUR_HEIGHT;
+                const clampedStart = Math.max(START_HOUR, fw.startHour);
+                const clampedEnd = Math.min(END_HOUR, fw.endHour);
+                if (clampedEnd <= clampedStart) return null;
+                const top = (clampedStart - START_HOUR) * HOUR_HEIGHT;
+                const height = (clampedEnd - clampedStart) * HOUR_HEIGHT;
                 const isSelected = selectedWindowId === fw.id;
 
                 return (
@@ -333,7 +370,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
             {/* Partial Free Pills (e.g. "3 of 4") (SS-04 Visual Indicators) */}
             {highlightFreeWindows &&
               partialWindows.map((pfw) => {
-                const top = (pfw.startHour - START_HOUR) * HOUR_HEIGHT + 4;
+                if (pfw.endHour <= START_HOUR || pfw.startHour >= END_HOUR) {
+                  return null;
+                }
+                const clampedStart = Math.max(START_HOUR, pfw.startHour);
+                const top = (clampedStart - START_HOUR) * HOUR_HEIGHT + 4;
                 const isSelected = selectedWindowId === pfw.id;
 
                 return (
@@ -366,6 +407,8 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                   friend.hasMissingSchedule || friend.scheduleState === 'missing';
                 const isUnavailable =
                   friend.isUnavailable || friend.scheduleState === 'unavailable';
+                const isPrivateBlocked =
+                  friend.canViewSchedule === false && !isMissing && !isUnavailable;
 
                 return (
                   <View
@@ -441,9 +484,41 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                           <Text style={styles.hatchedBadgeText}>Unavailable</Text>
                         </View>
                       </TouchableOpacity>
+                    ) : isPrivateBlocked ? (
+                      <TouchableOpacity
+                        style={[styles.hatchedColumnContainer, styles.unavailableColumnContainer]}
+                        onPress={() => onFriendPress?.(friend)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Schedule is private for ${friend.name}. Tap to view details.`}
+                      >
+                        <View style={styles.hatchedBadge}>
+                          <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
+                            <Rect
+                              x="3"
+                              y="11"
+                              width="18"
+                              height="11"
+                              rx="2"
+                              stroke="#364A3B"
+                              strokeWidth={2.2}
+                            />
+                            <Path
+                              d="M7 11V7a5 5 0 0 1 10 0v4"
+                              stroke="#364A3B"
+                              strokeWidth={2.2}
+                              strokeLinecap="round"
+                            />
+                          </Svg>
+                          <Text style={styles.hatchedBadgeText}>Private</Text>
+                        </View>
+                      </TouchableOpacity>
                     ) : (
                       schedule.map((item) => {
                         if (!item.isBusy) return null;
+                        if (item.endHour <= START_HOUR || item.startHour >= END_HOUR) {
+                          return null;
+                        }
 
                         const clampedStart = Math.max(START_HOUR, item.startHour);
                         const clampedEnd = Math.min(END_HOUR, item.endHour);
@@ -541,8 +616,8 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
               })}
             </View>
 
-            {/* Current Time Horizontal Line Indicator (10:15 AM) */}
-            {showCurrentTimeIndicator && (
+            {/* Current Time Horizontal Line Indicator */}
+            {shouldShowCurrentTimeLine && (
               <View
                 style={[
                   styles.currentTimeLineContainer,

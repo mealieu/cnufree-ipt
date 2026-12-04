@@ -6,7 +6,7 @@ import { SharedDateNavigationProps } from '../../types/sharedSchedule';
 import {
   formatNavigationDate,
   formatWeekNavigationRange,
-} from '../../mock/sharedScheduleData';
+} from '../../utils/sharedScheduleUtils';
 
 export const SharedDateNavigation: React.FC<SharedDateNavigationProps> = ({
   currentDate,

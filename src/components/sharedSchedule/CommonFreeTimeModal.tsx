@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import {
   CommonFreeTimeModalProps,
   SharedCalendarFriend,
 } from '../../types/sharedSchedule';
-import { formatDateKey } from '../../mock/sharedScheduleData';
+import { formatDateKey } from '../../utils/sharedScheduleUtils';
 
 export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
   visible,
@@ -29,6 +29,16 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
   onFriendPress,
 }) => {
   const [copied, setCopied] = useState<boolean>(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Formatted date string (e.g. "Monday, Oct 19, 2026")
   const fullDateLabel = useMemo(() => {
@@ -101,6 +111,25 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
   const friendStatuses = useMemo(() => {
     if (!window) return [];
     return friends.map((friend) => {
+      const isMissing =
+        friend.hasMissingSchedule || friend.scheduleState === 'missing';
+      const isUnavailable =
+        friend.isUnavailable || friend.scheduleState === 'unavailable';
+      const isNonViewable = friend.canViewSchedule === false;
+
+      if (isMissing || isUnavailable || isNonViewable) {
+        return {
+          friend,
+          isFree: false,
+          isPrivate: Boolean(friend.isPrivate || isNonViewable),
+          busyTitle: isUnavailable
+            ? 'Unavailable'
+            : isMissing
+              ? 'Not shared'
+              : 'Private',
+        };
+      }
+
       const schedule = friend.scheduleByDate[dateKey] || [];
       const overlappingItem = schedule.find(
         (item) =>
@@ -112,29 +141,47 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
       return {
         friend,
         isFree: !overlappingItem,
-        isPrivate: friend.isPrivate || overlappingItem?.isPrivate,
+        isPrivate: Boolean(
+          friend.isPrivate ||
+            friend.scheduleState === 'privacy-restricted' ||
+            overlappingItem?.isPrivate
+        ),
         busyTitle: overlappingItem?.title,
       };
     });
   }, [friends, window, dateKey]);
 
-  // Notice text dynamically mentioning private friends matching Figma
+  // Notice text dynamically mentioning private friends
   const noticeText = useMemo(() => {
-    const privateFriends = friends.filter((f) => f.isPrivate);
+    const privateFriends = friends.filter(
+      (f) => f.isPrivate || f.scheduleState === 'privacy-restricted'
+    );
     if (privateFriends.length > 0) {
       const names = privateFriends
         .map((f) => f.nickname || f.name.split(' ')[0])
         .join(' and ');
       const verb = privateFriends.length === 1 ? 'shares' : 'share';
-      return `Sample data. ${names} ${verb} availability only; event details stay hidden. Viewing a free window doesn't create an event.`;
+      return `${names} ${verb} availability only; event details stay hidden. Viewing a free window doesn't create an event.`;
     }
-    return "Sample data. Chloe shares availability only; event details stay hidden. Viewing a free window doesn't create an event.";
+    return "All available friends have open time during this window. Viewing a free window doesn't create an event.";
   }, [friends]);
 
   // Handle copy time action
   const handleCopyTime = () => {
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard?.writeText &&
+      window?.timeRange
+    ) {
+      navigator.clipboard.writeText(`${fullDateLabel} · ${window.timeRange}`).catch(() => {});
+    }
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
     setCopied(true);
-    setTimeout(() => {
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
       setCopied(false);
     }, 2000);
   };

@@ -18,7 +18,7 @@ import {
   getWeekDaysForDate,
   calculateWeeklyAvailabilityRows,
   getFriendScheduleForDateKey,
-} from '../../mock/sharedScheduleData';
+} from '../../utils/sharedScheduleUtils';
 
 const GREEN_TILE_PALETTES: Record<
   ScheduleColorVariant,
@@ -65,6 +65,8 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
   onFriendPress,
   onScheduleItemPress,
   onOpenDayView,
+  weeklyRows: propWeeklyRows,
+  totalWeekWindows: propTotalWeekWindows,
 }) => {
   const [selectedFriendFilterId, setSelectedFriendFilterId] = useState<
     string | 'all'
@@ -82,10 +84,18 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
   );
 
   // Weekly availability rows & total common windows across the week
-  const { rows: weeklyRows, totalWeekWindows } = useMemo(
-    () => calculateWeeklyAvailabilityRows(friends, weekDays),
-    [friends, weekDays]
-  );
+  const { rows: weeklyRows, totalWeekWindows } = useMemo(() => {
+    if (propWeeklyRows && propWeeklyRows.length > 0) {
+      return {
+        rows: propWeeklyRows,
+        totalWeekWindows:
+          typeof propTotalWeekWindows === 'number'
+            ? propTotalWeekWindows
+            : propWeeklyRows.reduce((sum, r) => sum + r.windowCount, 0),
+      };
+    }
+    return calculateWeeklyAvailabilityRows(friends, weekDays);
+  }, [propWeeklyRows, propTotalWeekWindows, friends, weekDays]);
 
   // Selected day's availability row
   const activeDayRow = useMemo(() => {
@@ -533,11 +543,13 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                           ? "Couldn't load schedule · Tap to retry"
                           : friend.hasMissingSchedule || friend.scheduleState === 'missing'
                             ? 'Schedule not shared · Tap to request'
-                            : friend.isPrivate || friend.scheduleState === 'privacy-restricted'
-                              ? 'Shares availability only'
-                              : `${dayItems.length} ${
-                                  dayItems.length === 1 ? 'class' : 'classes'
-                                } on ${activeDayRow.day.rowLabel}`}
+                            : friend.canViewSchedule === false
+                              ? 'Schedule is private'
+                              : friend.isPrivate || friend.scheduleState === 'privacy-restricted'
+                                ? 'Shares availability only'
+                                : `${dayItems.length} ${
+                                    dayItems.length === 1 ? 'class' : 'classes'
+                                  } on ${activeDayRow.day.rowLabel}`}
                       </Text>
                     </View>
 
@@ -562,6 +574,13 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                     <View style={styles.memberEmptyScheduleBox}>
                       <Text style={styles.memberEmptyScheduleText}>
                         No schedule data shared for {friend.nickname || friend.name}. Tap card to ask.
+                      </Text>
+                    </View>
+                  ) : friend.canViewSchedule === false ? (
+                    <View style={styles.memberEmptyScheduleBox}>
+                      <Text style={styles.memberEmptyScheduleText}>
+                        {friend.privacyNoticeSub ||
+                          `${friend.nickname || friend.name} keeps this schedule private.`}
                       </Text>
                     </View>
                   ) : dayItems.length === 0 ? (

@@ -15,8 +15,15 @@ export const SharedGroupFilter: React.FC<SharedGroupFilterProps> = ({
 }) => {
   const [internalModalOpen, setInternalModalOpen] = useState(false);
 
-  const activeGroup =
-    groups.find((g) => g.id === selectedGroupId) || groups[0];
+  const activeGroup: SharedFriendGroup = groups.find(
+    (g) => g.id === selectedGroupId
+  ) ||
+    groups[0] || {
+      id: 'all',
+      name: 'All Friends',
+      memberCount: 0,
+      members: [],
+    };
 
   const handlePress = () => {
     if (onOpenSelector) {
