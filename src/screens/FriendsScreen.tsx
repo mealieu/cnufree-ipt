@@ -429,6 +429,24 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     [receivedRequests]
   );
 
+  // If viewing an individual connected friend's schedule
+  // Checked before isViewingAllConnectedList so opening a schedule from "View All" displays immediately
+  // and pressing Back returns cleanly to the list.
+  if (selectedScheduleFriend) {
+    return (
+      <FriendScheduleScreen
+        friend={selectedScheduleFriend}
+        onBack={() => setSelectedScheduleFriend(null)}
+        onNavigateTab={(tab) => {
+          setSelectedScheduleFriend(null);
+          setIsViewingAllConnectedList(false);
+          onNavigateTab?.(tab);
+        }}
+        sourceScreen="friends"
+      />
+    );
+  }
+
   // If viewing all connected friends list (FS-06)
   if (isViewingAllConnectedList) {
     return (
@@ -468,21 +486,6 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           onNavigateTab?.(tab);
         }}
         onCreateGroup={handleCreateGroup}
-      />
-    );
-  }
-
-  // If viewing an individual connected friend's schedule
-  if (selectedScheduleFriend) {
-    return (
-      <FriendScheduleScreen
-        friend={selectedScheduleFriend}
-        onBack={() => setSelectedScheduleFriend(null)}
-        onNavigateTab={(tab) => {
-          setSelectedScheduleFriend(null);
-          onNavigateTab?.(tab);
-        }}
-        sourceScreen="friends"
       />
     );
   }
