@@ -345,12 +345,17 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
             };
           })
         );
+        setSelectedScheduleFriend((prev) =>
+          prev?.id === friend.id ? null : prev
+        );
         setFeedbackBanner(`Removed ${friend.name} from your friends.`);
       } catch (err: any) {
-        if (!isMountedRef.current) return;
-        setLoadError(
-          err?.message || `Unable to remove ${friend.name}. Please try again.`
-        );
+        const message =
+          err?.message || `Unable to remove ${friend.name}. Please try again.`;
+        if (isMountedRef.current) {
+          setLoadError(message);
+        }
+        throw new Error(message);
       }
     },
     []

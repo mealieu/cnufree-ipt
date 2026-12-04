@@ -248,4 +248,42 @@ export const styles = StyleSheet.create({
     fontSize: 15,
     color: '#000000',
   },
+  modalBtnDisabled: {
+    opacity: 0.65,
+  },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 14,
+    gap: 10,
+  },
+  feedbackBannerSuccess: {
+    backgroundColor: '#EDF8F1',
+    borderColor: '#80D09B',
+  },
+  feedbackBannerError: {
+    backgroundColor: '#F6E9E7',
+    borderColor: '#DDA8A3',
+  },
+  feedbackBannerText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  feedbackBannerTextSuccess: {
+    color: '#145A2E',
+  },
+  feedbackBannerTextError: {
+    color: '#642420',
+  },
+  feedbackDismissText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+  },
 });

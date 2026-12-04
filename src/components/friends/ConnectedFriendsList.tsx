@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   SafeAreaView,
   RefreshControl,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Circle } from 'react-native-svg';
@@ -24,7 +25,9 @@ export interface ConnectedFriendsListProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   onSelectFriend?: (friend: FriendAvailability) => void;
-  onRemoveFriend?: (friend: ConnectedFriend | FriendAvailability) => void;
+  onRemoveFriend?: (
+    friend: ConnectedFriend | FriendAvailability
+  ) => void | Promise<void>;
   refreshing?: boolean;
   onRefresh?: () => void;
   notificationBadgeCount?: number;
@@ -45,8 +48,56 @@ export const ConnectedFriendsList: React.FC<ConnectedFriendsListProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
 
-  const [friendToRemove, setFriendToRemove] = useState<any | null>(null);
+  const [friendToRemove, setFriendToRemove] = useState<{
+    id: string;
+    name: string;
+    originalItem: ConnectedFriend | FriendAvailability;
+  } | null>(null);
+  const [isRemoving, setIsRemoving] = useState<boolean>(false);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const getFirstName = (fullName: string) => fullName.split(' ')[0];
+
+  const handleConfirmRemove = useCallback(async () => {
+    if (!friendToRemove || isRemoving) return;
+
+    const target = friendToRemove;
+    setIsRemoving(true);
+    setActionFeedback(null);
+
+    try {
+      await Promise.resolve(onRemoveFriend?.(target.originalItem));
+      if (!isMountedRef.current) return;
+      setFriendToRemove(null);
+      setActionFeedback({
+        type: 'success',
+        message: `Removed ${target.name} from your friends.`,
+      });
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      setFriendToRemove(null);
+      setActionFeedback({
+        type: 'error',
+        message:
+          err?.message || `Unable to remove ${target.name}. Please try again.`,
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setIsRemoving(false);
+      }
+    }
+  }, [friendToRemove, isRemoving, onRemoveFriend]);
 
   // Normalize friends and compute availability summaries
   const normalizedFriends = useMemo(() => {
@@ -185,6 +236,43 @@ export const ConnectedFriendsList: React.FC<ConnectedFriendsListProps> = ({
             <Text style={styles.sectionPillText}>My Friends</Text>
           </View>
 
+          {/* Action Feedback / Error Banner */}
+          {actionFeedback && (
+            <TouchableOpacity
+              style={[
+                styles.feedbackBanner,
+                actionFeedback.type === 'error'
+                  ? styles.feedbackBannerError
+                  : styles.feedbackBannerSuccess,
+              ]}
+              onPress={() => setActionFeedback(null)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss status message"
+            >
+              <Text
+                style={[
+                  styles.feedbackBannerText,
+                  actionFeedback.type === 'error'
+                    ? styles.feedbackBannerTextError
+                    : styles.feedbackBannerTextSuccess,
+                ]}
+              >
+                {actionFeedback.message}
+              </Text>
+              <Text
+                style={[
+                  styles.feedbackDismissText,
+                  actionFeedback.type === 'error'
+                    ? styles.feedbackBannerTextError
+                    : styles.feedbackBannerTextSuccess,
+                ]}
+              >
+                Dismiss
+              </Text>
+            </TouchableOpacity>
+          )}
+
           {/* Search Bar */}
           <View style={styles.searchContainer}>
             <View style={styles.searchIconWrapper}>
@@ -307,7 +395,16 @@ export const ConnectedFriendsList: React.FC<ConnectedFriendsListProps> = ({
       </ScrollView>
 
       {/* REMOVE FRIEND MODAL */}
-      <Modal visible={!!friendToRemove} transparent animationType="fade">
+      <Modal
+        visible={!!friendToRemove}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isRemoving) {
+            setFriendToRemove(null);
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>
@@ -318,20 +415,33 @@ export const ConnectedFriendsList: React.FC<ConnectedFriendsListProps> = ({
             </Text>
             
             <TouchableOpacity 
-              style={styles.modalPrimaryBtn} 
-              onPress={() => {
-                if (friendToRemove) {
-                  onRemoveFriend?.(friendToRemove.originalItem);
-                }
-                setFriendToRemove(null);
-              }}
+              style={[
+                styles.modalPrimaryBtn,
+                isRemoving && styles.modalBtnDisabled,
+              ]}
+              onPress={handleConfirmRemove}
+              disabled={isRemoving}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm remove friend"
             >
-              <Text style={styles.modalPrimaryBtnText}>Remove friend</Text>
+              {isRemoving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.modalPrimaryBtnText}>Remove friend</Text>
+              )}
             </TouchableOpacity>
             
             <TouchableOpacity 
-              style={styles.modalSecondaryBtn} 
+              style={[
+                styles.modalSecondaryBtn,
+                isRemoving && styles.modalBtnDisabled,
+              ]}
               onPress={() => setFriendToRemove(null)}
+              disabled={isRemoving}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel remove friend"
             >
               <Text style={styles.modalSecondaryBtnText}>Cancel</Text>
             </TouchableOpacity>
