@@ -207,8 +207,15 @@ function mapBackendNotification(
     }
   }
 
+  const actorId =
+    row.actor?.id ||
+    (typeof metadata.friendId === 'string' && metadata.friendId.length > 0
+      ? metadata.friendId
+      : null);
+
   return {
     id: row.id,
+    actorId,
     actorName,
     actorUsername,
     actorInitials,
@@ -223,6 +230,24 @@ function mapBackendNotification(
     requestId,
     requestStatus,
     targetScreen: row.targetScreen || 'friends_list',
+    linkedFriendProfile:
+      actorId &&
+      (category === 'friend_request_accepted' ||
+        category === 'friend_schedule_updated' ||
+        category === 'no_access')
+        ? {
+            id: actorId,
+            name: actorName,
+            nickname: actorName.split(/\s+/)[0] || actorName,
+            username: actorUsername || undefined,
+            initials: actorInitials,
+            avatarUrl: row.actor?.avatarUrl ?? undefined,
+            status: 'unknown',
+            isPrivate: category === 'no_access',
+            canViewSchedule: category !== 'no_access',
+            groups: [],
+          }
+        : undefined,
   };
 }
 
