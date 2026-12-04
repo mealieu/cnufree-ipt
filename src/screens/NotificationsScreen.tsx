@@ -351,7 +351,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       }
 
       // 1. Incoming friend request -> open confirmation or Friend Requests screen
-      if (item.category === 'friend_request') {
+      if (item.category === 'friend_request_received') {
         if (item.actorName === 'Jay N. Ty') {
           // For Jay N. Ty, allow testing the UI-57 "Block this user?" dialog or Friend Requests screen
           setDialogState({
@@ -372,7 +372,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       }
 
       // 2. Accepted friend request -> show toast & open friend's schedule
-      if (item.category === 'request_accepted') {
+      if (item.category === 'friend_request_accepted') {
         if (item.linkedFriendProfile) {
           if (onOpenFriendSchedule) {
             onOpenFriendSchedule(item.linkedFriendProfile);
@@ -437,7 +437,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
               ? {
                   ...n,
                   isRead: true,
-                  category: 'request_accepted',
+                  category: 'friend_request_accepted',
                   actionText: 'accepted your friend request',
                   detailText: `${target.actorUsername} · Now in your Friends`,
                   badgeLabel: 'Accepted',
@@ -511,7 +511,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                 ? {
                     ...n,
                     isRead: true,
-                    category: 'request_accepted',
+                    category: 'friend_request_accepted',
                     actionText: 'accepted your friend request',
                     detailText: `${n.actorUsername} · Now in your Friends`,
                     badgeLabel: 'Accepted',

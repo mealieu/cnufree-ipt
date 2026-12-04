@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../config/api';
 import {
+  BackendNotificationCategory,
   NotificationCategory,
   NotificationFilterMode,
   NotificationItem,
@@ -18,10 +19,7 @@ interface BackendActorPreview {
 interface BackendFormattedNotification {
   id: string;
   userId: string;
-  category:
-    | 'friend_request_received'
-    | 'friend_request_accepted'
-    | 'friend_schedule_updated';
+  category: BackendNotificationCategory | string;
   title: string;
   detailText: string;
   isRead: boolean;
@@ -133,17 +131,26 @@ function computeFallbackInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function mapBackendCategory(
-  category: BackendFormattedNotification['category']
+export function normalizeNotificationCategory(
+  category: string,
+  metadata?: Record<string, unknown>
 ): NotificationCategory {
   switch (category) {
     case 'friend_request_received':
-      return 'friend_request';
+    case 'friend_request':
+      return 'friend_request_received';
     case 'friend_request_accepted':
-      return 'request_accepted';
+    case 'request_accepted':
+      return 'friend_request_accepted';
+    case 'no_access':
+      return 'no_access';
     case 'friend_schedule_updated':
+    case 'schedule_update':
     default:
-      return 'schedule_update';
+      if (metadata?.hasAccess === false || metadata?.isPrivate === true) {
+        return 'no_access';
+      }
+      return 'friend_schedule_updated';
   }
 }
 
@@ -180,7 +187,7 @@ function mapBackendNotification(
     actionText: row.actionText || row.title || 'sent you an update',
     detailText: row.detailText || actorUsername,
     badgeLabel: row.badgeLabel || 'Notification',
-    category: mapBackendCategory(row.category),
+    category: normalizeNotificationCategory(row.category, metadata),
     timestampLabel: row.timestampLabel || 'Just now',
     createdAtOrder,
     timeGroup: row.timeGroup || 'TODAY',
@@ -195,12 +202,16 @@ export const notificationsService = {
    */
   async listNotifications(options?: {
     filter?: NotificationFilterMode;
+    category?: BackendNotificationCategory;
     page?: number;
     limit?: number;
     signal?: AbortSignal;
   }): Promise<ListNotificationsResult> {
     const params = new URLSearchParams();
     params.set('filter', options?.filter || 'all');
+    if (options?.category) {
+      params.set('category', options.category);
+    }
     params.set('page', String(options?.page || 1));
     params.set('limit', String(options?.limit || 50));
 

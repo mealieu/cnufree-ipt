@@ -3,13 +3,23 @@ import { FriendRequestItem } from './friends';
 import { TabId } from './navigation';
 
 /**
- * Notification categories shown in UI-49 to UI-53 (NS-01)
+ * Canonical notification categories persisted in Supabase (`public.notifications.category`)
+ * and returned by the backend Notifications API (`GET /api/notifications`).
  */
-export type NotificationCategory =
-  | 'friend_request'
-  | 'request_accepted'
-  | 'schedule_update'
-  | 'no_access';
+export const BACKEND_NOTIFICATION_CATEGORIES = [
+  'friend_request_received',
+  'friend_request_accepted',
+  'friend_schedule_updated',
+] as const;
+
+export type BackendNotificationCategory =
+  (typeof BACKEND_NOTIFICATION_CATEGORIES)[number];
+
+/**
+ * Notification categories handled by the frontend Notifications UI,
+ * aligned with backend categories plus the UI-only `'no_access'` state for private schedules.
+ */
+export type NotificationCategory = BackendNotificationCategory | 'no_access';
 
 /**
  * Chronological section groups (NS-01)
