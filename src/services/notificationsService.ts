@@ -1,0 +1,259 @@
+import { API_BASE_URL } from '../config/api';
+import {
+  NotificationCategory,
+  NotificationFilterMode,
+  NotificationItem,
+  NotificationTimeGroup,
+} from '../types/notifications';
+import { authService } from './authService';
+
+interface BackendActorPreview {
+  id: string;
+  fullName: string;
+  username: string;
+  avatarUrl: string | null;
+  initials: string;
+}
+
+interface BackendFormattedNotification {
+  id: string;
+  userId: string;
+  category:
+    | 'friend_request_received'
+    | 'friend_request_accepted'
+    | 'friend_schedule_updated';
+  title: string;
+  detailText: string;
+  isRead: boolean;
+  createdAt: string;
+  timeGroup: NotificationTimeGroup;
+  timestampLabel: string;
+  actionText: string;
+  badgeLabel: string;
+  targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list';
+  actor: BackendActorPreview | null;
+  metadata?: Record<string, unknown>;
+}
+
+interface BackendListNotificationsData {
+  notifications: BackendFormattedNotification[];
+  total: number;
+  unreadCount: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export interface ListNotificationsResult {
+  notifications: NotificationItem[];
+  total: number;
+  unreadCount: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+function buildAuthHeaders(hasBody: boolean): Record<string, string> {
+  const token = authService.getAccessToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (hasBody) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function requestJson<T>(
+  path: string,
+  options?: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    body?: unknown;
+    signal?: AbortSignal;
+  }
+): Promise<T> {
+  const method = options?.method || 'GET';
+  const hasBody = options?.body !== undefined;
+
+  if (!authService.getAccessToken()) {
+    throw new Error('Authentication required. Please sign in again.');
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers: buildAuthHeaders(hasBody),
+      body: hasBody ? JSON.stringify(options?.body) : undefined,
+      signal: options?.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    throw new Error(
+      `Cannot connect to backend server at ${API_BASE_URL}. Please check your connection and try again.`
+    );
+  }
+
+  let payload: any = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok || !payload?.success) {
+    const message =
+      payload?.error?.message ||
+      payload?.message ||
+      `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+
+  return (payload.data ?? {}) as T;
+}
+
+function normalizeHandle(username?: string | null): string {
+  const trimmed = (username || '').trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+}
+
+function computeFallbackInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function mapBackendCategory(
+  category: BackendFormattedNotification['category']
+): NotificationCategory {
+  switch (category) {
+    case 'friend_request_received':
+      return 'friend_request';
+    case 'friend_request_accepted':
+      return 'request_accepted';
+    case 'friend_schedule_updated':
+    default:
+      return 'schedule_update';
+  }
+}
+
+function mapBackendNotification(
+  row: BackendFormattedNotification
+): NotificationItem {
+  const metadata = row.metadata || {};
+  const actorName =
+    row.actor?.fullName?.trim() ||
+    row.actor?.username?.trim() ||
+    (typeof metadata.senderUsername === 'string' && metadata.senderUsername) ||
+    'CNU Free User';
+
+  const rawUsername =
+    row.actor?.username ||
+    (typeof metadata.senderUsername === 'string'
+      ? metadata.senderUsername
+      : typeof metadata.actorUsername === 'string'
+      ? metadata.actorUsername
+      : '');
+
+  const actorUsername = normalizeHandle(rawUsername);
+  const actorInitials =
+    row.actor?.initials || computeFallbackInitials(actorName);
+
+  const createdMs = Date.parse(row.createdAt);
+  const createdAtOrder = Number.isNaN(createdMs) ? 0 : -createdMs;
+
+  return {
+    id: row.id,
+    actorName,
+    actorUsername,
+    actorInitials,
+    actionText: row.actionText || row.title || 'sent you an update',
+    detailText: row.detailText || actorUsername,
+    badgeLabel: row.badgeLabel || 'Notification',
+    category: mapBackendCategory(row.category),
+    timestampLabel: row.timestampLabel || 'Just now',
+    createdAtOrder,
+    timeGroup: row.timeGroup || 'TODAY',
+    isRead: Boolean(row.isRead),
+    targetScreen: row.targetScreen || 'friends_list',
+  };
+}
+
+export const notificationsService = {
+  /**
+   * GET /api/notifications
+   */
+  async listNotifications(options?: {
+    filter?: NotificationFilterMode;
+    page?: number;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<ListNotificationsResult> {
+    const params = new URLSearchParams();
+    params.set('filter', options?.filter || 'all');
+    params.set('page', String(options?.page || 1));
+    params.set('limit', String(options?.limit || 50));
+
+    const data = await requestJson<BackendListNotificationsData>(
+      `/notifications?${params.toString()}`,
+      { method: 'GET', signal: options?.signal }
+    );
+
+    const rows = Array.isArray(data.notifications) ? data.notifications : [];
+    const notifications = rows.map(mapBackendNotification);
+
+    return {
+      notifications,
+      total: data.total ?? notifications.length,
+      unreadCount:
+        data.unreadCount ?? notifications.filter((n) => !n.isRead).length,
+      page: data.page ?? 1,
+      limit: data.limit ?? 50,
+      totalPages: data.totalPages ?? 1,
+    };
+  },
+
+  /**
+   * GET /api/notifications/unread-count
+   */
+  async getUnreadCount(signal?: AbortSignal): Promise<number> {
+    const data = await requestJson<{ unreadCount?: number }>(
+      '/notifications/unread-count',
+      { method: 'GET', signal }
+    );
+    return data.unreadCount ?? 0;
+  },
+
+  /**
+   * PATCH /api/notifications/:id/read
+   */
+  async markAsRead(notificationId: string): Promise<NotificationItem | null> {
+    const data = await requestJson<{
+      notification?: BackendFormattedNotification;
+    }>(`/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
+    });
+    return data.notification ? mapBackendNotification(data.notification) : null;
+  },
+
+  /**
+   * PATCH /api/notifications/read-all
+   */
+  async markAllAsRead(): Promise<{ updatedCount: number }> {
+    const data = await requestJson<{ updatedCount?: number }>(
+      '/notifications/read-all',
+      { method: 'PATCH' }
+    );
+    return { updatedCount: data.updatedCount ?? 0 };
+  },
+};

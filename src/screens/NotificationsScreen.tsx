@@ -30,12 +30,12 @@ import {
 } from '../types/notifications';
 import { FriendAvailability } from '../types/dashboard';
 import {
-  INITIAL_NOTIFICATIONS,
   getFilteredNotifications,
   groupNotificationsByTime,
   getUnreadNotificationCount,
   validateUserInteractionInput,
 } from '../mock/notificationsData';
+import { notificationsService } from '../services/notificationsService';
 import { NotificationCard } from '../components/notifications/NotificationCard';
 import { NotificationStateView } from '../components/notifications/NotificationStateView';
 import { ConfirmDialogModal } from '../components/notifications/ConfirmDialogModal';
@@ -54,20 +54,19 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   onOpenFindFriends,
   onOpenFriendSchedule,
 }) => {
-  // 1. Notifications Collection State (NS-01)
-  const [notifications, setNotifications] = useState<NotificationItem[]>(
-    INITIAL_NOTIFICATIONS
-  );
+  // 1. Notifications Collection State (live from backend /api/notifications)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   // 2. Filter Mode ('all' | 'unread') (NS-01)
   const [filterMode, setFilterMode] = useState<NotificationFilterMode>('all');
 
   // 3. Screen Status ('loaded' | 'loading' | 'empty' | 'error') (NS-02)
   const [screenStatus, setScreenStatus] =
-    useState<NotificationScreenStatus>('loaded');
+    useState<NotificationScreenStatus>('loading');
 
-  // 4. Pull-to-refresh State
+  // 4. Pull-to-refresh & Action Submitting State
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [isMarkingAllRead, setIsMarkingAllRead] = useState<boolean>(false);
 
   // 5. Navigation Target Sub-Screens (NS-01 navigation to relevant screens)
   const [viewingFriendSchedule, setViewingFriendSchedule] =
@@ -100,12 +99,17 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     isSubmitting: false,
   });
 
-  // Timers for clean resource management
+  // Timers and request refs for clean resource management
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const fetchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      fetchAbortRef.current?.abort();
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
       }
@@ -130,12 +134,90 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       });
       if (autoDismissMs > 0) {
         toastTimerRef.current = setTimeout(() => {
-          setActiveToast(null);
+          if (isMountedRef.current) {
+            setActiveToast(null);
+          }
         }, autoDismissMs);
       }
     },
     []
   );
+
+  // Fetch live notifications from GET /api/notifications
+  const loadNotifications = useCallback(
+    async (options?: { isRefresh?: boolean; showSuccessToast?: boolean }) => {
+      const isRefresh = options?.isRefresh === true;
+      const showSuccessToast = options?.showSuccessToast === true;
+
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
+
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setScreenStatus('loading');
+      }
+
+      try {
+        const result = await notificationsService.listNotifications({
+          filter: 'all',
+          page: 1,
+          limit: 50,
+          signal: controller.signal,
+        });
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        setNotifications(result.notifications);
+        setValidationErrors([]);
+        setScreenStatus(result.notifications.length === 0 ? 'empty' : 'loaded');
+
+        if (showSuccessToast) {
+          showToast({
+            variant: 'success',
+            title: 'Notifications reloaded',
+            message: 'Your latest requests and schedule updates are up to date.',
+          });
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMountedRef.current) {
+          return;
+        }
+
+        const errorMessage =
+          err?.message ||
+          "Couldn't load notifications. Check your connection and try again.";
+
+        if (isRefresh) {
+          showToast({
+            variant: 'error',
+            title: 'Could not refresh notifications',
+            message: errorMessage,
+          });
+        } else {
+          setScreenStatus('error');
+          setValidationErrors([
+            {
+              id: `notif-load-error-${Date.now()}`,
+              message: errorMessage,
+            },
+          ]);
+        }
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
 
   // Unread notifications count (syncs with BottomNavBar badge)
   const unreadCount = useMemo(() => {
@@ -161,24 +243,65 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
   // Whether "Mark all read" is disabled
   const isMarkAllDisabled =
+    isMarkingAllRead ||
     screenStatus !== 'loaded' ||
     unreadCount === 0 ||
     filteredNotifications.length === 0;
 
-  // Toggle single notification read/unread status (NS-01)
+  // Persist single notification as read via PATCH /api/notifications/:id/read
+  const persistMarkAsRead = useCallback(
+    async (target: NotificationItem) => {
+      if (target.isRead) {
+        return;
+      }
+
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === target.id ? { ...item, isRead: true } : item
+        )
+      );
+
+      try {
+        await notificationsService.markAsRead(target.id);
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        setNotifications((prev) =>
+          prev.map((item) =>
+            item.id === target.id ? { ...item, isRead: false } : item
+          )
+        );
+        showToast({
+          variant: 'error',
+          title: 'Could not mark as read',
+          message: err?.message || 'Please try again.',
+        });
+      }
+    },
+    [showToast]
+  );
+
+  // Toggle single notification read/unread status (persists unread -> read to backend)
   const handleToggleRead = useCallback(
     (target: NotificationItem) => {
+      if (!target.isRead) {
+        void persistMarkAsRead(target);
+        return;
+      }
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === target.id ? { ...item, isRead: !item.isRead } : item
         )
       );
     },
-    []
+    [persistMarkAsRead]
   );
 
-  // Mark all notifications as read (NS-01 & NS-03 feedback)
-  const handleMarkAllRead = useCallback(() => {
+  // Mark all notifications as read via PATCH /api/notifications/read-all
+  const handleMarkAllRead = useCallback(async () => {
+    if (isMarkingAllRead) {
+      return;
+    }
+
     const errors = validateUserInteractionInput({
       actionType: 'mark_all_read',
       unreadCount,
@@ -189,24 +312,42 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     }
 
     setValidationErrors([]);
-    setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
-    showToast({
-      variant: 'success',
-      title: 'All notifications marked as read',
-      message: 'Your notification inbox is completely up to date.',
-    });
-  }, [unreadCount, showToast]);
+    setIsMarkingAllRead(true);
+
+    try {
+      await notificationsService.markAllAsRead();
+      if (!isMountedRef.current) return;
+
+      setNotifications((prev) =>
+        prev.map((item) => ({ ...item, isRead: true }))
+      );
+      showToast({
+        variant: 'success',
+        title: 'All notifications marked as read',
+        message: 'Your notification inbox is completely up to date.',
+      });
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      showToast({
+        variant: 'error',
+        title: 'Failed to mark all as read',
+        message: err?.message || 'Please try again.',
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setIsMarkingAllRead(false);
+      }
+    }
+  }, [isMarkingAllRead, unreadCount, showToast]);
 
   // Handle pressing a notification card: marks as read & navigates to relevant screen (NS-01)
   const handlePressNotification = useCallback(
     (item: NotificationItem) => {
       setValidationErrors([]);
 
-      // Mark notification as read on tap
+      // Persist read state on tap
       if (!item.isRead) {
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
-        );
+        void persistMarkAsRead(item);
       }
 
       // 1. Incoming friend request -> open confirmation or Friend Requests screen
@@ -269,7 +410,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         setViewingFriendSchedule(item.linkedFriendProfile);
       }
     },
-    [onOpenFriendRequests, onOpenFriendSchedule]
+    [onOpenFriendRequests, onOpenFriendSchedule, persistMarkAsRead]
   );
 
   // Confirm Dialog primary action handler (NS-03 / UI-57)
@@ -320,22 +461,10 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     }, 350);
   }, [dialogState, showToast]);
 
-  // Retry handler from Error state (NS-02 / UI-54)
+  // Retry handler from Error state (re-fetches live notifications from API)
   const handleRetryLoading = useCallback(() => {
-    setScreenStatus('loading');
-    if (loadingTimerRef.current) {
-      clearTimeout(loadingTimerRef.current);
-    }
-    loadingTimerRef.current = setTimeout(() => {
-      setNotifications(INITIAL_NOTIFICATIONS);
-      setScreenStatus('loaded');
-      showToast({
-        variant: 'success',
-        title: 'Notifications reloaded',
-        message: 'Your latest requests and schedule updates are up to date.',
-      });
-    }, 850);
-  }, [showToast]);
+    void loadNotifications({ showSuccessToast: true });
+  }, [loadNotifications]);
 
   // Find Friends handler from Empty state (NS-02 / UI-54)
   const handleFindFriends = useCallback(() => {
@@ -346,45 +475,10 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     setIsViewingFindFriends(true);
   }, [onOpenFindFriends]);
 
-  // Pull-to-refresh handler
+  // Pull-to-refresh handler (re-fetches live notifications from API)
   const handleRefresh = useCallback(() => {
-    setRefreshing(true);
-    if (loadingTimerRef.current) {
-      clearTimeout(loadingTimerRef.current);
-    }
-    loadingTimerRef.current = setTimeout(() => {
-      setRefreshing(false);
-      if (screenStatus === 'error') {
-        setScreenStatus('loaded');
-      }
-    }, 550);
-  }, [screenStatus]);
-
-  // Trigger exact UI-57 (NS-03) Dialog + Toast preview state
-  const handleActivateUI57Preview = useCallback(() => {
-    setScreenStatus('loaded');
-    setFilterMode('all');
-    setNotifications(INITIAL_NOTIFICATIONS);
-    const jayNotification =
-      INITIAL_NOTIFICATIONS.find((n) => n.actorName === 'Jay N. Ty') ||
-      INITIAL_NOTIFICATIONS[1];
-
-    setDialogState({
-      visible: true,
-      mode: 'block_user',
-      targetNotification: jayNotification,
-      isSubmitting: false,
-    });
-
-    showToast(
-      {
-        variant: 'success',
-        title: 'Friend request accepted',
-        message: 'Lalah Mohb is now in your Friends.',
-      },
-      0 // Keep visible while previewing UI-57
-    );
-  }, [showToast]);
+    void loadNotifications({ isRefresh: true });
+  }, [loadNotifications]);
 
   // Sub-screen navigation: Individual Friend Schedule (UI-30 / UI-31)
   if (viewingFriendSchedule) {
