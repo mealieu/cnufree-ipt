@@ -41,6 +41,7 @@ export type NotificationScreenStatus = 'loaded' | 'loading' | 'empty' | 'error';
  */
 export interface NotificationItem {
   id: string;
+  actorId?: string | null;
   actorName: string;
   actorUsername: string;
   actorInitials: string;

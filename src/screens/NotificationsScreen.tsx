@@ -329,6 +329,30 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     }
   }, [isMarkingAllRead, unreadCount, showToast]);
 
+  // Resolve a FriendAvailability navigation target from either linkedFriendProfile or live actorId
+  const resolveFriendScheduleTarget = useCallback(
+    (item: NotificationItem): FriendAvailability | null => {
+      if (item.linkedFriendProfile) {
+        return item.linkedFriendProfile;
+      }
+      if (!item.actorId) {
+        return null;
+      }
+      return {
+        id: item.actorId,
+        name: item.actorName,
+        nickname: item.actorName.split(/\s+/)[0] || item.actorName,
+        username: item.actorUsername || undefined,
+        initials: item.actorInitials,
+        status: 'unknown',
+        isPrivate: item.category === 'no_access',
+        canViewSchedule: item.category !== 'no_access',
+        groups: [],
+      };
+    },
+    []
+  );
+
   // Handle pressing a notification card: marks as read & navigates to relevant screen (NS-01)
   const handlePressNotification = useCallback(
     (item: NotificationItem) => {
@@ -349,15 +373,19 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         return;
       }
 
-      // 2. Accepted friend request -> show toast & open friend's schedule
+      const friendTarget = resolveFriendScheduleTarget(item);
+
+      // 2. Accepted friend request -> open friend's live schedule or fall back to Friends tab
       if (item.category === 'friend_request_accepted') {
-        if (item.linkedFriendProfile) {
+        if (friendTarget) {
           if (onOpenFriendSchedule) {
-            onOpenFriendSchedule(item.linkedFriendProfile);
+            onOpenFriendSchedule(friendTarget);
             return;
           }
-          setViewingFriendSchedule(item.linkedFriendProfile);
+          setViewingFriendSchedule(friendTarget);
+          return;
         }
+        onNavigateTab?.('friends');
         return;
       }
 
@@ -369,26 +397,32 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         });
         setValidationErrors(errors);
 
-        if (item.linkedFriendProfile) {
+        if (friendTarget) {
           if (onOpenFriendSchedule) {
-            onOpenFriendSchedule(item.linkedFriendProfile);
+            onOpenFriendSchedule(friendTarget);
             return;
           }
-          setViewingFriendSchedule(item.linkedFriendProfile);
+          setViewingFriendSchedule(friendTarget);
         }
         return;
       }
 
       // 4. Permitted friend schedule update -> navigate directly to FriendScheduleScreen
-      if (item.linkedFriendProfile) {
+      if (friendTarget) {
         if (onOpenFriendSchedule) {
-          onOpenFriendSchedule(item.linkedFriendProfile);
+          onOpenFriendSchedule(friendTarget);
           return;
         }
-        setViewingFriendSchedule(item.linkedFriendProfile);
+        setViewingFriendSchedule(friendTarget);
       }
     },
-    [onOpenFriendRequests, onOpenFriendSchedule, persistMarkAsRead]
+    [
+      onNavigateTab,
+      onOpenFriendRequests,
+      onOpenFriendSchedule,
+      persistMarkAsRead,
+      resolveFriendScheduleTarget,
+    ]
   );
 
   // Retry handler from Error state (re-fetches live notifications from API)
@@ -415,6 +449,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     return (
       <FriendScheduleScreen
         friend={viewingFriendSchedule}
+        friendId={viewingFriendSchedule.id}
         onBack={() => setViewingFriendSchedule(null)}
         onNavigateTab={(tab) => {
           setViewingFriendSchedule(null);
