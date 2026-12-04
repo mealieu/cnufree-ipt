@@ -51,7 +51,10 @@ import { ProfileScreen } from './ProfileScreen';
 import { TabId } from '../types/navigation';
 import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
 import { authService } from '../services/authService';
-import { fetchHomeDashboardData } from '../services/dashboardService';
+import {
+  fetchHomeDashboardData,
+  isFriendScheduleRestricted,
+} from '../services/dashboardService';
 
 export interface HomeScreenProps {
   onLogout?: () => void;
@@ -197,24 +200,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
     return filterFriendsByGroup(friendsList, selectedGroup);
   }, [friendsList, selectedGroup]);
 
-  // Split into Free Now, Busy, and Unknown / Private
+  // [HS-01] Split into Free Now, Busy, and Unknown / Restricted using canViewSchedule !== false
   const freeFriends = useMemo(() => {
     return filteredFriends.filter(
-      (f) => !f.isPrivate && f.hasSchedule !== false && f.status === 'free'
+      (f) =>
+        !isFriendScheduleRestricted(f) &&
+        f.hasSchedule !== false &&
+        !f.hasMissingSchedule &&
+        f.status === 'free'
     );
   }, [filteredFriends]);
 
   const busyFriends = useMemo(() => {
     return filteredFriends.filter(
-      (f) => !f.isPrivate && f.hasSchedule !== false && f.status === 'busy'
+      (f) =>
+        !isFriendScheduleRestricted(f) &&
+        f.hasSchedule !== false &&
+        !f.hasMissingSchedule &&
+        f.status === 'busy'
     );
   }, [filteredFriends]);
 
   const unknownFriends = useMemo(() => {
     return filteredFriends.filter(
       (f) =>
-        f.isPrivate === true ||
+        isFriendScheduleRestricted(f) ||
         f.hasSchedule === false ||
+        f.hasMissingSchedule === true ||
         f.status === 'unknown' ||
         (f.status !== 'free' && f.status !== 'busy')
     );
@@ -394,9 +406,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
               unknownFriends={unknownFriends}
               onSelectFriend={(friend) => {
                 if (
-                  friend.isPrivate ||
-                  friend.canViewSchedule === false ||
+                  isFriendScheduleRestricted(friend) ||
                   friend.hasSchedule === false ||
+                  friend.hasMissingSchedule === true ||
                   friend.status === 'unknown'
                 ) {
                   setSelectedFriend(friend);
@@ -421,7 +433,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
         visible={!!selectedFriend}
         onClose={() => setSelectedFriend(null)}
         onCompareTimetable={(f) => {
-          if (!f.isPrivate && f.canViewSchedule !== false) {
+          if (!isFriendScheduleRestricted(f)) {
             setViewingSchedulePerson(f);
           }
         }}

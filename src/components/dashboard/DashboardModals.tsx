@@ -12,6 +12,7 @@ import { FriendAvailability, BestWindow } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
+import { isFriendScheduleRestricted } from '../../services/dashboardService';
 import {
   formatStandardTime,
   normalizeEmbeddedTimes,
@@ -45,11 +46,12 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
 
   if (!friend) return null;
 
-  const isPrivate = friend.isPrivate === true || friend.canViewSchedule === false;
+  const isRestricted = isFriendScheduleRestricted(friend);
+  const isLimitedAccess = !isRestricted && friend.isPrivate === true;
   const hasMissingSchedule =
-    !isPrivate && (friend.hasSchedule === false || friend.hasMissingSchedule === true);
+    !isRestricted && (friend.hasSchedule === false || friend.hasMissingSchedule === true);
   const isUnknown =
-    isPrivate ||
+    isRestricted ||
     hasMissingSchedule ||
     friend.status === 'unknown' ||
     (friend.status !== 'free' && friend.status !== 'busy');
@@ -70,7 +72,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
       ? friend.groupLabels
       : friend.groups.filter((g) => !UUID_REGEX.test(g)).map((g) => g.toUpperCase());
 
-  const statusBadgeText = isPrivate
+  const statusBadgeText = isRestricted
     ? '🔒 PRIVATE SCHEDULE'
     : hasMissingSchedule
       ? '○ NO SCHEDULE SHARED'
@@ -147,11 +149,19 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
               )}
             </View>
 
-            {isPrivate && (
+            {isRestricted && (
               <View style={modalStyles.privacyInfoBox}>
                 <Text style={modalStyles.privacyInfoText}>
                   {friend.privacyNotice ||
                     "This friend's schedule visibility is set to private, so individual class blocks cannot be viewed or compared."}
+                </Text>
+              </View>
+            )}
+
+            {isLimitedAccess && (
+              <View style={modalStyles.privacyInfoBox}>
+                <Text style={modalStyles.privacyInfoText}>
+                  You can see busy and free times; class titles and rooms are hidden.
                 </Text>
               </View>
             )}
@@ -164,21 +174,21 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
               </View>
             )}
 
-            {!isPrivate && formattedCurrent.length > 0 && (
+            {!isRestricted && formattedCurrent.length > 0 && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Current Activity</Text>
                 <Text style={modalStyles.infoValue}>{formattedCurrent}</Text>
               </View>
             )}
 
-            {!isPrivate && formattedNext.length > 0 && (
+            {!isRestricted && formattedNext.length > 0 && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Next Scheduled Slot</Text>
                 <Text style={modalStyles.infoValue}>{formattedNext}</Text>
               </View>
             )}
 
-            {!isPrivate && friend.scheduleNotes && (
+            {!isRestricted && !isLimitedAccess && friend.scheduleNotes && (
               <View style={modalStyles.infoBlock}>
                 <Text style={modalStyles.infoLabel}>Note</Text>
                 <Text style={modalStyles.infoValue}>{friend.scheduleNotes}</Text>
@@ -195,7 +205,7 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           )}
 
           <View style={modalStyles.actionButtonsRow}>
-            {!isPrivate && (
+            {!isRestricted && (
               <TouchableOpacity
                 style={modalStyles.secondaryButton}
                 onPress={() => {

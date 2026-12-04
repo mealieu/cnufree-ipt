@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, ActivityIndicator } from 'react-native';
 import { FriendAvailability } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
+import { isFriendScheduleRestricted } from '../../services/dashboardService';
 import { styles } from './AvailabilityOverview.styles';
 
 export interface AvailabilityOverviewProps {
@@ -43,8 +44,9 @@ export const AvailabilityOverview: React.FC<AvailabilityOverviewProps> = ({
     computedTotal = friends.length;
     for (const friend of friends) {
       const isUnknown =
-        friend.isPrivate === true ||
+        isFriendScheduleRestricted(friend) ||
         friend.hasSchedule === false ||
+        friend.hasMissingSchedule === true ||
         friend.status === 'unknown' ||
         (friend.status !== 'free' && friend.status !== 'busy');
 

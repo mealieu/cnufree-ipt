@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { FriendAvailability } from '../../types/dashboard';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
+import { isFriendScheduleRestricted } from '../../services/dashboardService';
 import {
   formatStandardTime,
   normalizeEmbeddedTimes,
@@ -24,9 +25,11 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
 }) => {
   const [imageError, setImageError] = useState(false);
 
+  const isRestricted = isFriendScheduleRestricted(friend);
   const isUnknown =
-    friend.isPrivate === true ||
+    isRestricted ||
     friend.hasSchedule === false ||
+    friend.hasMissingSchedule === true ||
     friend.status === 'unknown' ||
     (friend.status !== 'free' && friend.status !== 'busy');
 
@@ -44,7 +47,7 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
   // Subtitle / schedule range description with consistent "H:MM AM/PM" formatting
   const getSubtext = () => {
     if (isUnknown) {
-      if (friend.isPrivate) {
+      if (isRestricted) {
         return 'Schedule is private';
       }
       if (friend.hasSchedule === false || friend.hasMissingSchedule) {
@@ -67,7 +70,7 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
   };
 
   const getStatusLabel = () => {
-    if (isUnknown) return friend.isPrivate ? 'Private' : 'Unknown';
+    if (isUnknown) return isRestricted ? 'Private' : 'Unknown';
     if (isFree) return 'Free';
     return 'Busy';
   };
@@ -131,7 +134,7 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
           {isUnknown && (
             <View style={[styles.badge, styles.unknownBadge]}>
               <Text style={styles.unknownBadgeText}>
-                {friend.isPrivate ? 'PRIVATE' : 'UNKNOWN'}
+                {isRestricted ? 'PRIVATE' : 'UNKNOWN'}
               </Text>
             </View>
           )}

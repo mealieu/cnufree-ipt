@@ -507,6 +507,122 @@ describe('[BE-08] Availability & Overlap Engine - Unit & Schema Tests', () => {
       assert.equal(result.bestWindow?.isHighValueGap, true);
     });
 
+    it('[HS-02][HS-03] getDashboardAvailability should clamp/skip past windows and require userId to be free', async () => {
+      const client = createMockAvailabilityClient();
+
+      // [HS-02] At 5:00 PM (17:00), morning & lunch windows have passed; active 4:30-5:30 PM overlap clamps to 5:00-5:30 PM
+      const eveningResult = await AvailabilityService.getDashboardAvailability(
+        client,
+        USER_ME,
+        {
+          groupId: GROUP_TEAM,
+          date: '2026-10-19',
+          at: '5:00 PM',
+          timezone: 'Asia/Manila',
+          includeOwnSchedule: true,
+        }
+      );
+      assert.ok(eveningResult.bestWindow !== null);
+      assert.equal(eveningResult.bestWindow?.startHour, 17);
+      assert.equal(eveningResult.bestWindow?.endHour, 17.5);
+      assert.equal(eveningResult.bestWindow?.timeRange, '5:00 PM – 5:30 PM today');
+
+      // [HS-02] After 9:00 PM (9:30 PM), no windows remain today
+      const lateResult = await AvailabilityService.getDashboardAvailability(
+        client,
+        USER_ME,
+        {
+          groupId: GROUP_TEAM,
+          date: '2026-10-19',
+          at: '9:30 PM',
+          timezone: 'Asia/Manila',
+          includeOwnSchedule: true,
+        }
+      );
+      assert.equal(lateResult.bestWindow, null);
+
+      // [HS-03] When caller is busy all day (8 AM - 9 PM), never recommend friends-only partial window as "You, ... are all free"
+      const busyUserClient = {
+        ...client,
+        from: (table: string) => {
+          if (table === 'schedules') {
+            const chain: any = {
+              select: () => chain,
+              eq: () => chain,
+              or: () => chain,
+              order: () => chain,
+              then: (resolve: any) =>
+                resolve({
+                  data: [
+                    {
+                      id: 'busy-all-day',
+                      title: 'All Day Conference',
+                      day_of_week: 1,
+                      specific_date: null,
+                      start_time: '08:00:00',
+                      end_time: '21:00:00',
+                      room: 'Main Hall',
+                      notes: null,
+                      is_busy: true,
+                    },
+                  ],
+                  count: 1,
+                  error: null,
+                }),
+            };
+            return chain;
+          }
+          return client.from(table);
+        },
+      } as any;
+
+      const busyCallerResult = await AvailabilityService.getDashboardAvailability(
+        busyUserClient,
+        USER_ME,
+        {
+          groupId: GROUP_TEAM,
+          date: '2026-10-19',
+          at: '10:00 AM',
+          timezone: 'Asia/Manila',
+          includeOwnSchedule: true,
+        }
+      );
+      assert.equal(busyCallerResult.bestWindow, null);
+
+      // [HS-03] When caller has 0 schedule rows (hasAnySchedule=false), userId is still counted in freeCount
+      const schedulelessUserClient = {
+        ...client,
+        from: (table: string) => {
+          if (table === 'schedules') {
+            const chain: any = {
+              select: () => chain,
+              eq: () => chain,
+              or: () => chain,
+              order: () => chain,
+              then: (resolve: any) => resolve({ data: [], count: 0, error: null }),
+            };
+            return chain;
+          }
+          return client.from(table);
+        },
+      } as any;
+
+      const schedulelessResult = await AvailabilityService.getDashboardAvailability(
+        schedulelessUserClient,
+        USER_ME,
+        {
+          groupId: GROUP_TEAM,
+          date: '2026-10-19',
+          at: '10:00 AM',
+          timezone: 'Asia/Manila',
+          includeOwnSchedule: true,
+        }
+      );
+      assert.ok(schedulelessResult.bestWindow !== null);
+      assert.equal(schedulelessResult.bestWindow?.freeCount, 3); // You + Ava + Chloe
+      assert.match(schedulelessResult.bestWindow?.description || '', /3 people/);
+    });
+
     it('getOverlappingWindows in week mode should return 7 days and highlight best window of the week', async () => {
       const client = createMockAvailabilityClient();
       const result = await AvailabilityService.getOverlappingWindows(

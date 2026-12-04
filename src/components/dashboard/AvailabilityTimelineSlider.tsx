@@ -8,6 +8,7 @@ import {
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { TIMELINE_PERIODS, TimeSlotTimeline } from '../../mock/dashboardData';
+import { isFriendScheduleRestricted } from '../../services/dashboardService';
 import { FriendAvailability } from '../../types/dashboard';
 import { formatTimeRange } from '../../utils/dashboardTime';
 
@@ -70,9 +71,9 @@ export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProp
     () =>
       friends.filter(
         (f) =>
-          !f.isPrivate &&
-          f.canViewSchedule !== false &&
+          !isFriendScheduleRestricted(f) &&
           f.hasSchedule !== false &&
+          f.hasMissingSchedule !== true &&
           f.status !== 'unknown'
       ),
     [friends]

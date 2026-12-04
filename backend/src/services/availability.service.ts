@@ -1326,78 +1326,212 @@ export class AvailabilityService {
     );
 
     if (computableFriends.length > 0) {
-      const participants: OverlapParticipantInput[] = [];
-      if (ownScheduleInfo.hasAnySchedule) {
-        participants.push({
+      const ownBusyIntervals: MinuteInterval[] = ownFormattedBlocks
+        .filter((b) => b.isBusy)
+        .map((b) => ({ startMin: b.startMinutes, endMin: b.endMinutes }));
+
+      // [HS-03] Always include the signed-in user in participants even when they have 0 schedule rows
+      const participants: OverlapParticipantInput[] = [
+        {
           id: userId,
           isComputable: true,
-          busyIntervals: ownFormattedBlocks
-            .filter((b) => b.isBusy)
-            .map((b) => ({ startMin: b.startMinutes, endMin: b.endMinutes })),
-        });
-      }
-      for (const f of computableFriends) {
-        participants.push({
+          busyIntervals: ownBusyIntervals,
+        },
+        ...computableFriends.map((f) => ({
           id: f.id,
           isComputable: true,
           busyIntervals: f.schedule
             .filter((b) => b.isBusy)
             .map((b) => ({ startMin: b.startMinutes, endMin: b.endMinutes })),
-        });
+        })),
+      ];
+
+      // [HS-02] Clamp start bound against current local time so already-passed windows are never recommended
+      const dayStartMin = 8 * 60;
+      const dayEndMin = 21 * 60;
+      const nowInZone = resolveZonedDateTime(timezone);
+      let effectiveStartMin = dayStartMin;
+
+      if (query.at) {
+        effectiveStartMin = Math.max(dayStartMin, zoned.minutesOfDay);
+      } else if (zoned.dateKey < nowInZone.dateKey) {
+        effectiveStartMin = dayEndMin;
+      } else if (zoned.dateKey === nowInZone.dateKey) {
+        effectiveStartMin = Math.max(dayStartMin, zoned.minutesOfDay);
       }
 
-      const overlap = computeOverlappingWindowsForDay({
-        dateKey: zoned.dateKey,
-        participants,
-        boundStartMin: 8 * 60,
-        boundEndMin: 21 * 60,
-        minDurationMinutes: 30,
-      });
-
-      const topWindow = overlap.prioritizedWindows[0];
-      if (topWindow) {
-        const freeFriendsInWindow = computableFriends.filter((f) =>
-          topWindow.freeMemberIds.includes(f.id)
-        );
-        const firstFriendName =
-          freeFriendsInWindow[0]?.name.split(' ')[0] || 'a friend';
-        const otherCount = Math.max(0, topWindow.freeCount - 2);
-
-        let description: string;
-        if (topWindow.freeCount <= 1) {
-          description = 'You are free during this window';
-        } else if (topWindow.freeCount === 2) {
-          description = `You and ${firstFriendName} are both free`;
-        } else if (otherCount === 1) {
-          description = `You, ${firstFriendName}, and 1 other are all free (${topWindow.freeCount} people)`;
-        } else {
-          description = `You, ${firstFriendName}, and ${otherCount} others are all free (${topWindow.freeCount} people)`;
-        }
-
-        const scored = scoreAndClassifyWindow({
-          startMin: topWindow.startMinutes,
-          endMin: topWindow.endMinutes,
-          freeCount: topWindow.freeCount,
-          totalCount: topWindow.totalCount,
-          isAllFree: topWindow.isAllFree,
+      if (effectiveStartMin < dayEndMin) {
+        const overlap = computeOverlappingWindowsForDay({
+          dateKey: zoned.dateKey,
+          participants,
+          boundStartMin: effectiveStartMin,
+          boundEndMin: dayEndMin,
+          minDurationMinutes: 30,
         });
 
-        bestWindow = {
-          timeRange: `${topWindow.timeRange} today`,
-          description,
-          initials: freeFriendsInWindow
-            .slice(0, 4)
-            .map((f) => f.initials.charAt(0).toUpperCase()),
-          freeCount: topWindow.freeCount,
-          totalCount: topWindow.totalCount,
-          suggestedActivity: scored.suggestedActivity,
-          startHour: topWindow.startHour,
-          endHour: topWindow.endHour,
-          durationMinutes: topWindow.durationMinutes,
-          priorityCategory: topWindow.priorityCategory,
-          priorityLabel: topWindow.priorityLabel,
-          isHighValueGap: topWindow.isHighValueGap,
-        };
+        // [HS-03] Require both userId and at least one computable friend to be free in the selected window
+        let topWindow: OverlappingFreeWindow | undefined =
+          overlap.prioritizedWindows.find(
+            (w) =>
+              w.endMinutes > effectiveStartMin &&
+              w.freeMemberIds.includes(userId) &&
+              w.freeMemberIds.some((id) => id !== userId)
+          );
+
+        // Fallback when N >= 4 and userId overlaps with >= 1 friend (< N-1 partialThreshold)
+        if (!topWindow && participants.length >= 4) {
+          const userFreeSlices = computeFreeIntervals(
+            ownBusyIntervals,
+            effectiveStartMin,
+            dayEndMin
+          );
+          const fallbackCandidates: OverlappingFreeWindow[] = [];
+
+          for (const uSlice of userFreeSlices) {
+            const boundarySet = new Set<number>([uSlice.startMin, uSlice.endMin]);
+            for (const f of computableFriends) {
+              for (const b of f.schedule) {
+                if (!b.isBusy) continue;
+                if (b.startMinutes > uSlice.startMin && b.startMinutes < uSlice.endMin) {
+                  boundarySet.add(b.startMinutes);
+                }
+                if (b.endMinutes > uSlice.startMin && b.endMinutes < uSlice.endMin) {
+                  boundarySet.add(b.endMinutes);
+                }
+              }
+            }
+            const sortedBounds = Array.from(boundarySet).sort((a, b) => a - b);
+            const rawSubWindows: Array<{
+              startMin: number;
+              endMin: number;
+              freeFriendIds: string[];
+            }> = [];
+
+            for (let i = 0; i < sortedBounds.length - 1; i++) {
+              const sMin = sortedBounds[i];
+              const eMin = sortedBounds[i + 1];
+              if (eMin <= sMin) continue;
+              const freeFriendIds = computableFriends
+                .filter(
+                  (f) =>
+                    !f.schedule.some(
+                      (b) => b.isBusy && b.startMinutes < eMin && b.endMinutes > sMin
+                    )
+                )
+                .map((f) => f.id);
+
+              if (freeFriendIds.length === 0) continue;
+              const prev = rawSubWindows[rawSubWindows.length - 1];
+              if (
+                prev &&
+                prev.endMin === sMin &&
+                prev.freeFriendIds.join(',') === freeFriendIds.join(',')
+              ) {
+                prev.endMin = eMin;
+              } else {
+                rawSubWindows.push({ startMin: sMin, endMin: eMin, freeFriendIds });
+              }
+            }
+
+            rawSubWindows
+              .filter((w) => w.endMin - w.startMin >= 30)
+              .forEach((w, idx) => {
+                const freeMemberIds = [userId, ...w.freeFriendIds];
+                const freeCount = freeMemberIds.length;
+                const totalCount = participants.length;
+                const scored = scoreAndClassifyWindow({
+                  startMin: w.startMin,
+                  endMin: w.endMin,
+                  freeCount,
+                  totalCount,
+                  isAllFree: freeCount === totalCount,
+                });
+                const startTime = formatMinutes12h(w.startMin);
+                const endTime = formatMinutes12h(w.endMin);
+                fallbackCandidates.push({
+                  id: `user-sub-${zoned.dateKey}-${w.startMin}-${idx}`,
+                  startTime,
+                  endTime,
+                  timeRange: `${startTime} – ${endTime}`,
+                  startHour: minutesToDecimalHour(w.startMin),
+                  endHour: minutesToDecimalHour(w.endMin),
+                  startMinutes: w.startMin,
+                  endMinutes: w.endMin,
+                  durationMinutes: w.endMin - w.startMin,
+                  freeCount,
+                  participatingCount: totalCount,
+                  totalCount,
+                  label: `${freeCount} of ${totalCount}`,
+                  isAllFree: freeCount === totalCount,
+                  freeMemberIds,
+                  busyMemberIds: participants
+                    .map((p) => p.id)
+                    .filter((id) => !freeMemberIds.includes(id)),
+                  priorityCategory: scored.priorityCategory,
+                  priorityLabel: scored.priorityLabel,
+                  priorityScore: scored.priorityScore,
+                  priorityRank: 0,
+                  isHighValueGap: scored.isHighValueGap,
+                  isRecommended: false,
+                });
+              });
+          }
+
+          fallbackCandidates.sort(
+            (a, b) =>
+              b.priorityScore - a.priorityScore ||
+              b.durationMinutes - a.durationMinutes ||
+              a.startMinutes - b.startMinutes
+          );
+          topWindow = fallbackCandidates[0];
+        }
+
+        if (topWindow && topWindow.freeMemberIds.includes(userId)) {
+          const freeFriendsInWindow = computableFriends.filter((f) =>
+            topWindow!.freeMemberIds.includes(f.id)
+          );
+
+          if (freeFriendsInWindow.length > 0) {
+            const actualFreeCount = freeFriendsInWindow.length + 1;
+            const firstFriendName =
+              freeFriendsInWindow[0]?.name.split(' ')[0] || 'a friend';
+            const otherCount = Math.max(0, freeFriendsInWindow.length - 1);
+
+            let description: string;
+            if (freeFriendsInWindow.length === 1) {
+              description = `You and ${firstFriendName} are both free`;
+            } else if (otherCount === 1) {
+              description = `You, ${firstFriendName}, and 1 other are all free (${actualFreeCount} people)`;
+            } else {
+              description = `You, ${firstFriendName}, and ${otherCount} others are all free (${actualFreeCount} people)`;
+            }
+
+            const scored = scoreAndClassifyWindow({
+              startMin: topWindow.startMinutes,
+              endMin: topWindow.endMinutes,
+              freeCount: actualFreeCount,
+              totalCount: topWindow.totalCount,
+              isAllFree: topWindow.isAllFree,
+            });
+
+            bestWindow = {
+              timeRange: `${topWindow.timeRange} today`,
+              description,
+              initials: freeFriendsInWindow
+                .slice(0, 4)
+                .map((f) => f.initials.charAt(0).toUpperCase()),
+              freeCount: actualFreeCount,
+              totalCount: topWindow.totalCount,
+              suggestedActivity: scored.suggestedActivity,
+              startHour: topWindow.startHour,
+              endHour: topWindow.endHour,
+              durationMinutes: topWindow.durationMinutes,
+              priorityCategory: topWindow.priorityCategory,
+              priorityLabel: topWindow.priorityLabel,
+              isHighValueGap: topWindow.isHighValueGap,
+            };
+          }
+        }
       }
     }
 

@@ -257,18 +257,35 @@ export function buildTodayTimelineActivities(
 }
 
 /**
- * Computes a conflict-free Best Window (30-min resolution across 8:00 AM – 9:00 PM)
+ * [HS-01] Returns true ONLY when the viewer cannot view the friend's schedule at all
+ * (`canViewSchedule === false`, or legacy mock items where `canViewSchedule` is omitted and `isPrivate === true`).
+ * Friends with `free_only` or `busy_only` permissions have `canViewSchedule: true` and `isPrivate: true`,
+ * so they remain computable with masked titles/rooms.
+ */
+export function isFriendScheduleRestricted(friend: {
+  canViewSchedule?: boolean;
+  isPrivate?: boolean;
+}): boolean {
+  return (
+    friend.canViewSchedule === false ||
+    (friend.canViewSchedule === undefined && friend.isPrivate === true)
+  );
+}
+
+/**
+ * Computes a conflict-free Best Window across remaining hours today (clamped to current local time, up to 9:00 PM)
  * verifying BOTH the signed-in user AND overlapping computable friends are free.
  */
 export function computeVerifiedBestWindow(
   friends: FriendAvailability[],
-  userActivities: ScheduleActivity[]
+  userActivities: ScheduleActivity[],
+  now: Date = new Date()
 ): BestWindow | null {
   const computableFriends = friends.filter(
     (f) =>
-      !f.isPrivate &&
-      f.canViewSchedule !== false &&
+      !isFriendScheduleRestricted(f) &&
       f.hasSchedule !== false &&
+      f.hasMissingSchedule !== true &&
       f.status !== 'unknown'
   );
 
@@ -276,15 +293,65 @@ export function computeVerifiedBestWindow(
     return null;
   }
 
-  const step = 0.5; // 30-minute intervals
-  const slots: Array<{ start: number; end: number; freeFriends: FriendAvailability[] }> = [];
+  // [HS-02] Clamp start bound to current local time so past windows earlier today are never recommended
+  const dayStartMin = Math.round(DAY_TIMELINE_START * 60);
+  const dayEndMin = Math.round(DAY_TIMELINE_END * 60);
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const effectiveStartMin = Math.max(dayStartMin, currentMinutes);
 
-  for (let h = DAY_TIMELINE_START; h < DAY_TIMELINE_END; h += step) {
-    const slotStart = h;
-    const slotEnd = h + step;
+  if (effectiveStartMin >= dayEndMin) {
+    return null;
+  }
+
+  // Collect exact minute boundaries across [effectiveStartMin, dayEndMin]
+  const boundarySet = new Set<number>([effectiveStartMin, dayEndMin]);
+
+  for (const act of userActivities) {
+    if (!act.isBusy) continue;
+    const sMin = Math.round(act.startHour * 60);
+    const eMin = Math.round(act.endHour * 60);
+    if (sMin > effectiveStartMin && sMin < dayEndMin) boundarySet.add(sMin);
+    if (eMin > effectiveStartMin && eMin < dayEndMin) boundarySet.add(eMin);
+  }
+
+  for (const friend of computableFriends) {
+    if (friend.schedule && friend.schedule.length > 0) {
+      for (const item of friend.schedule) {
+        if (!item.isBusy) continue;
+        const sMin = Math.round(item.startHour * 60);
+        const eMin = Math.round(item.endHour * 60);
+        if (sMin > effectiveStartMin && sMin < dayEndMin) boundarySet.add(sMin);
+        if (eMin > effectiveStartMin && eMin < dayEndMin) boundarySet.add(eMin);
+      }
+    } else if (friend.freeSlots && friend.freeSlots.length > 0) {
+      for (const fs of friend.freeSlots) {
+        const sMin = Math.round(fs.startHour * 60);
+        const eMin = Math.round(fs.endHour * 60);
+        if (sMin > effectiveStartMin && sMin < dayEndMin) boundarySet.add(sMin);
+        if (eMin > effectiveStartMin && eMin < dayEndMin) boundarySet.add(eMin);
+      }
+    }
+  }
+
+  const sortedBounds = Array.from(boundarySet).sort((a, b) => a - b);
+
+  interface RawSlice {
+    startMin: number;
+    endMin: number;
+    freeFriends: FriendAvailability[];
+  }
+
+  const mergedSlices: RawSlice[] = [];
+
+  for (let i = 0; i < sortedBounds.length - 1; i++) {
+    const sliceStartMin = sortedBounds[i];
+    const sliceEndMin = sortedBounds[i + 1];
+    if (sliceEndMin <= sliceStartMin) continue;
+
+    const slotStart = sliceStartMin / 60;
+    const slotEnd = sliceEndMin / 60;
 
     if (!isUserFreeDuringWindow(userActivities, slotStart, slotEnd)) {
-      slots.push({ start: slotStart, end: slotEnd, freeFriends: [] });
       continue;
     }
 
@@ -299,10 +366,27 @@ export function computeVerifiedBestWindow(
       );
     });
 
-    slots.push({ start: slotStart, end: slotEnd, freeFriends: freeHere });
+    if (freeHere.length === 0) {
+      continue;
+    }
+
+    const idsKey = freeHere.map((f) => f.id).sort().join(',');
+    const prev = mergedSlices[mergedSlices.length - 1];
+    const prevIdsKey = prev
+      ? prev.freeFriends.map((f) => f.id).sort().join(',')
+      : '';
+
+    if (prev && prev.endMin === sliceStartMin && prevIdsKey === idsKey) {
+      prev.endMin = sliceEndMin;
+    } else {
+      mergedSlices.push({
+        startMin: sliceStartMin,
+        endMin: sliceEndMin,
+        freeFriends: freeHere,
+      });
+    }
   }
 
-  // Group contiguous 30-min slots that share the same non-empty set of free friends
   interface CandidateWindow {
     startHour: number;
     endHour: number;
@@ -311,48 +395,31 @@ export function computeVerifiedBestWindow(
   }
 
   const candidates: CandidateWindow[] = [];
-  let i = 0;
-  while (i < slots.length) {
-    if (slots[i].freeFriends.length === 0) {
-      i += 1;
+
+  for (const slice of mergedSlices) {
+    const durationMins = slice.endMin - slice.startMin;
+    if (durationMins < 30) {
       continue;
     }
 
-    const baseIds = slots[i].freeFriends.map((f) => f.id).sort().join(',');
-    const windowFriends = slots[i].freeFriends;
-    const startHour = slots[i].start;
-    let endHour = slots[i].end;
-    let j = i + 1;
+    const startHour = Math.round((slice.startMin / 60) * 100) / 100;
+    const endHour = Math.round((slice.endMin / 60) * 100) / 100;
+    const durationHours = durationMins / 60;
 
-    while (j < slots.length) {
-      const nextIds = slots[j].freeFriends.map((f) => f.id).sort().join(',');
-      if (nextIds !== baseIds) {
-        break;
-      }
-      endHour = slots[j].end;
-      j += 1;
-    }
+    const overlapsLunch = startHour < 13.5 && endHour > 11.5 ? 0.35 : 0;
+    const overlapsDismissal = startHour < 18.5 && endHour > 16.0 ? 0.25 : 0;
+    const score =
+      slice.freeFriends.length * 10 +
+      Math.min(durationHours, 3) +
+      overlapsLunch +
+      overlapsDismissal;
 
-    const durationHours = endHour - startHour;
-    if (durationHours >= 0.5) {
-      // Prioritize high friend count first, then Lunch (11:30-13:30) / Dismissal (16:00-18:30), then duration
-      const overlapsLunch = startHour < 13.5 && endHour > 11.5 ? 0.35 : 0;
-      const overlapsDismissal = startHour < 18.5 && endHour > 16.0 ? 0.25 : 0;
-      const score =
-        windowFriends.length * 10 +
-        Math.min(durationHours, 3) +
-        overlapsLunch +
-        overlapsDismissal;
-
-      candidates.push({
-        startHour,
-        endHour,
-        friends: windowFriends,
-        score,
-      });
-    }
-
-    i = j;
+    candidates.push({
+      startHour,
+      endHour,
+      friends: slice.freeFriends,
+      score,
+    });
   }
 
   if (candidates.length === 0) {
@@ -385,82 +452,83 @@ export function computeVerifiedBestWindow(
 }
 
 /**
- * Fixes any pluralization bug (`"4 other"` -> `"4 others"`) and normalizes time tokens
- * on a backend-returned BestWindow, while verifying the signed-in user has no busy conflict.
+ * Fixes any pluralization bug (`"4 other"` -> `"4 others"`), clamps against current local time (`HS-02`),
+ * includes limited-access friends (`HS-01`), and verifies the signed-in user has no busy conflict (`HS-03`).
  */
 function reconcileBestWindow(
   backendWindow: BackendBestWindow | null,
   friends: FriendAvailability[],
-  userActivities: ScheduleActivity[]
+  userActivities: ScheduleActivity[],
+  now: Date = new Date()
 ): BestWindow | null {
-  if (
-    backendWindow &&
-    backendWindow.freeCount >= 2 &&
-    isUserFreeDuringWindow(
-      userActivities,
-      backendWindow.startHour,
-      backendWindow.endHour
-    )
-  ) {
-    // Re-verify overlapping friends in this window so pluralization and initials are exact
-    const overlappingFriends = friends.filter((f) => {
-      if (f.isPrivate || f.canViewSchedule === false || f.hasSchedule === false || f.status === 'unknown') {
-        return false;
-      }
-      if (f.schedule && f.schedule.length > 0) {
-        return !f.schedule.some(
-          (item) =>
-            item.isBusy &&
-            item.startHour < backendWindow.endHour &&
-            item.endHour > backendWindow.startHour
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const currentHour = Math.round((currentMinutes / 60) * 100) / 100;
+
+  if (backendWindow && backendWindow.freeCount >= 2) {
+    const clampedStartHour = Math.max(backendWindow.startHour, currentHour);
+    const remainingMinutes = Math.round(
+      (backendWindow.endHour - clampedStartHour) * 60
+    );
+
+    if (
+      backendWindow.endHour > clampedStartHour &&
+      remainingMinutes >= 30 &&
+      isUserFreeDuringWindow(
+        userActivities,
+        clampedStartHour,
+        backendWindow.endHour
+      )
+    ) {
+      // [HS-01] Include computable friends (canViewSchedule !== false), even when isPrivate=true (free_only/busy_only)
+      const overlappingFriends = friends.filter((f) => {
+        if (
+          isFriendScheduleRestricted(f) ||
+          f.hasSchedule === false ||
+          f.hasMissingSchedule === true ||
+          f.status === 'unknown'
+        ) {
+          return false;
+        }
+        if (f.schedule && f.schedule.length > 0) {
+          return !f.schedule.some(
+            (item) =>
+              item.isBusy &&
+              item.startHour < backendWindow.endHour &&
+              item.endHour > clampedStartHour
+          );
+        }
+        return (f.freeSlots || []).some(
+          (fs) =>
+            fs.startHour <= clampedStartHour &&
+            fs.endHour >= backendWindow.endHour
         );
+      });
+
+      if (overlappingFriends.length > 0) {
+        const friendCount = overlappingFriends.length;
+        const firstFriendName = overlappingFriends[0]?.name || 'a friend';
+
+        return {
+          timeRange: formatTimeRange(
+            clampedStartHour,
+            backendWindow.endHour,
+            'today'
+          ),
+          description: formatBestWindowPeopleSummary(firstFriendName, friendCount),
+          initials: overlappingFriends
+            .slice(0, 4)
+            .map((f) => (f.initials || f.name).charAt(0).toUpperCase()),
+          freeCount: friendCount + 1,
+          suggestedActivity: backendWindow.suggestedActivity,
+          startHour: clampedStartHour,
+          endHour: backendWindow.endHour,
+        };
       }
-      return (f.freeSlots || []).some(
-        (fs) =>
-          fs.startHour <= backendWindow.startHour &&
-          fs.endHour >= backendWindow.endHour
-      );
-    });
-
-    const friendCount =
-      overlappingFriends.length > 0
-        ? overlappingFriends.length
-        : Math.max(1, backendWindow.freeCount - 1);
-
-    const firstFriendName =
-      overlappingFriends[0]?.name ||
-      backendWindow.description.match(/^You(?:,\s*|\s+and\s+)([^,]+?)(?:,|\s+are\b)/i)?.[1] ||
-      'a friend';
-
-    const sanitizedDescription = formatBestWindowPeopleSummary(
-      firstFriendName,
-      friendCount
-    );
-
-    const timeRange = formatTimeRange(
-      backendWindow.startHour,
-      backendWindow.endHour,
-      'today'
-    );
-
-    return {
-      timeRange,
-      description: sanitizedDescription,
-      initials:
-        overlappingFriends.length > 0
-          ? overlappingFriends
-              .slice(0, 4)
-              .map((f) => (f.initials || f.name).charAt(0).toUpperCase())
-          : backendWindow.initials.slice(0, 4),
-      freeCount: friendCount + 1,
-      suggestedActivity: backendWindow.suggestedActivity,
-      startHour: backendWindow.startHour,
-      endHour: backendWindow.endHour,
-    };
+    }
   }
 
-  // Fallback / recompute when user has a busy conflict in backendWindow or when recomputing locally
-  return computeVerifiedBestWindow(friends, userActivities);
+  // Fallback / recompute when backendWindow is past, conflicts with user schedule, or missing
+  return computeVerifiedBestWindow(friends, userActivities, now);
 }
 
 function mapFriendScheduleBlocks(
