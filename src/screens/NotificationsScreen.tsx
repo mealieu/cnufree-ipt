@@ -38,7 +38,6 @@ import {
 import { notificationsService } from '../services/notificationsService';
 import { NotificationCard } from '../components/notifications/NotificationCard';
 import { NotificationStateView } from '../components/notifications/NotificationStateView';
-import { ConfirmDialogModal } from '../components/notifications/ConfirmDialogModal';
 import { FeedbackToast } from '../components/notifications/FeedbackToast';
 import { ValidationErrorBanner } from '../components/notifications/ValidationErrorBanner';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
@@ -86,22 +85,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     ValidationErrorItem[]
   >([]);
 
-  // 8. Reusable Confirmation Dialog State (NS-03 / UI-57)
-  const [dialogState, setDialogState] = useState<{
-    visible: boolean;
-    mode: 'block_user' | 'accept_request' | 'clear_all';
-    targetNotification: NotificationItem | null;
-    isSubmitting: boolean;
-  }>({
-    visible: false,
-    mode: 'block_user',
-    targetNotification: null,
-    isSubmitting: false,
-  });
-
   // Timers and request refs for clean resource management
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const fetchAbortRef = useRef<AbortController | null>(null);
 
@@ -112,9 +97,6 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       fetchAbortRef.current?.abort();
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
-      }
-      if (loadingTimerRef.current) {
-        clearTimeout(loadingTimerRef.current);
       }
     };
   }, []);
@@ -350,19 +332,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         void persistMarkAsRead(item);
       }
 
-      // 1. Incoming friend request -> open confirmation or Friend Requests screen
+      // 1. Incoming friend request -> open Friend Requests screen
       if (item.category === 'friend_request_received') {
-        if (item.actorName === 'Jay N. Ty') {
-          // For Jay N. Ty, allow testing the UI-57 "Block this user?" dialog or Friend Requests screen
-          setDialogState({
-            visible: true,
-            mode: 'block_user',
-            targetNotification: item,
-            isSubmitting: false,
-          });
-          return;
-        }
-
         if (onOpenFriendRequests) {
           onOpenFriendRequests();
           return;
@@ -412,54 +383,6 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     },
     [onOpenFriendRequests, onOpenFriendSchedule, persistMarkAsRead]
   );
-
-  // Confirm Dialog primary action handler (NS-03 / UI-57)
-  const handleConfirmDialogAction = useCallback(() => {
-    const target = dialogState.targetNotification;
-    setDialogState((prev) => ({ ...prev, isSubmitting: true }));
-
-    if (loadingTimerRef.current) {
-      clearTimeout(loadingTimerRef.current);
-    }
-
-    loadingTimerRef.current = setTimeout(() => {
-      if (dialogState.mode === 'block_user' && target) {
-        setNotifications((prev) => prev.filter((n) => n.id !== target.id));
-        showToast({
-          variant: 'success',
-          title: 'User blocked',
-          message: `${target.actorName} can no longer view your schedule or send requests.`,
-        });
-      } else if (dialogState.mode === 'accept_request' && target) {
-        setNotifications((prev) =>
-          prev.map((n) =>
-            n.id === target.id
-              ? {
-                  ...n,
-                  isRead: true,
-                  category: 'friend_request_accepted',
-                  actionText: 'accepted your friend request',
-                  detailText: `${target.actorUsername} · Now in your Friends`,
-                  badgeLabel: 'Accepted',
-                }
-              : n
-          )
-        );
-        showToast({
-          variant: 'success',
-          title: 'Friend request accepted',
-          message: `${target.actorName} is now in your Friends.`,
-        });
-      }
-
-      setDialogState({
-        visible: false,
-        mode: 'block_user',
-        targetNotification: null,
-        isSubmitting: false,
-      });
-    }, 350);
-  }, [dialogState, showToast]);
 
   // Retry handler from Error state (re-fetches live notifications from API)
   const handleRetryLoading = useCallback(() => {
@@ -758,43 +681,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         </View>
       </ScrollView>
 
-      {/* ================= 5. REUSABLE CONFIRMATION DIALOG (NS-03 / UI-57) ================= */}
-      <ConfirmDialogModal
-        visible={dialogState.visible}
-        title={
-          dialogState.mode === 'block_user'
-            ? 'Block this user?'
-            : 'Accept friend request?'
-        }
-        description={
-          dialogState.mode === 'block_user'
-            ? "They won't be able to see your schedule or send you friend requests."
-            : 'They will be added to your connected friends and able to view your shared availability.'
-        }
-        confirmLabel={dialogState.mode === 'block_user' ? 'Block' : 'Accept'}
-        cancelLabel="Cancel"
-        userPreview={
-          dialogState.targetNotification
-            ? {
-                name: dialogState.targetNotification.actorName,
-                username: dialogState.targetNotification.actorUsername,
-                mutualFriendsCount:
-                  dialogState.targetNotification.mutualFriendsCount,
-                initials: dialogState.targetNotification.actorInitials,
-              }
-            : undefined
-        }
-        isSubmitting={dialogState.isSubmitting}
-        onConfirm={handleConfirmDialogAction}
-        onCancel={() =>
-          setDialogState((prev) => ({
-            ...prev,
-            visible: false,
-          }))
-        }
-      />
-
-      {/* ================= 6. REUSABLE FLOATING SUCCESS / FEEDBACK TOAST (NS-03 / UI-57) ================= */}
+      {/* ================= 5. REUSABLE FLOATING SUCCESS / FEEDBACK TOAST (NS-03 / UI-57) ================= */}
       <FeedbackToast
         toast={activeToast}
         onDismiss={() => setActiveToast(null)}
@@ -979,45 +866,5 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     marginBottom: 8,
     marginLeft: 4,
-  },
-
-  /* 4. Quick State Preview Bar */
-  statePreviewBar: {
-    marginTop: 14,
-    paddingHorizontal: 18,
-  },
-  statePreviewLabel: {
-    fontFamily: FONTS.medium,
-    fontSize: 11.5,
-    color: '#526455',
-    marginBottom: 6,
-    marginLeft: 2,
-  },
-  statePreviewPillsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingBottom: 4,
-  },
-  statePill: {
-    backgroundColor: '#E4EAD9',
-    borderWidth: 1,
-    borderColor: '#98AA9A',
-    borderRadius: 14,
-    paddingVertical: 5,
-    paddingHorizontal: 11,
-  },
-  statePillActive: {
-    backgroundColor: '#384637',
-    borderColor: '#384637',
-  },
-  statePillText: {
-    fontFamily: FONTS.medium,
-    fontSize: 11.5,
-    color: '#233427',
-  },
-  statePillTextActive: {
-    fontFamily: FONTS.bold,
-    color: '#FFFFFF',
   },
 });
