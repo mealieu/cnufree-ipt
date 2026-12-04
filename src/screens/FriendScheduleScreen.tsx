@@ -8,25 +8,28 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import { COLORS } from '../constants/colors';
 import { FriendAvailability } from '../types/dashboard';
-import { SharedCalendarFriend } from '../types/sharedSchedule';
 import {
-  SAMPLE_FRIEND_MARIA_DEBORAH,
-  MARIA_WEEKLY_SCHEDULE,
-} from '../mock/dashboardData';
+  ChronologicalScheduleSlot,
+  SharedCalendarFriend,
+} from '../types/sharedSchedule';
 import {
-  MOCK_TODAY_DATE,
+  getLocalTodayDate,
   formatDateKey,
-  findSharedFriendById,
   getChronologicalScheduleForDay,
   getWeekDaysForDate,
   formatWeekNavigationRange,
-  SHARED_FRIEND_GROUPS,
-  ChronologicalScheduleSlot,
-} from '../mock/sharedScheduleData';
+} from '../utils/sharedScheduleUtils';
+import {
+  fetchFriendScheduleData,
+  isValidUuid,
+} from '../services/sharedScheduleService';
+import { fetchUnreadNotificationCount } from '../services/dashboardService';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { TabId } from '../types/navigation';
 import { styles } from './FriendScheduleScreen.styles';
@@ -50,7 +53,7 @@ const TIMELINE_HOURS = [
   { hour: 9, label: '9 AM' },
   { hour: 10, label: '10 AM' },
   { hour: 11, label: '11 AM' },
-  { hour: 12, label: '12 AM' }, // Matches exact Figma screenshot label "12 AM"
+  { hour: 12, label: '12 PM' },
   { hour: 13, label: '1 PM' },
   { hour: 14, label: '2 PM' },
   { hour: 15, label: '3 PM' },
@@ -72,12 +75,58 @@ function formatHeaderDateTitle(date: Date): string {
 }
 
 function formatHeaderDateSubtitle(date: Date): string {
+  const today = getLocalTodayDate();
   const isToday =
-    date.getFullYear() === MOCK_TODAY_DATE.getFullYear() &&
-    date.getMonth() === MOCK_TODAY_DATE.getMonth() &&
-    date.getDate() === MOCK_TODAY_DATE.getDate();
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate();
   const year = date.getFullYear();
   return isToday ? `Today · ${year}` : `${year}`;
+}
+
+function normalizeFriendProp(
+  raw: FriendAvailability | SharedCalendarFriend | null | undefined,
+  anchorDateKey: string
+): SharedCalendarFriend | null {
+  if (!raw) return null;
+  if ('scheduleByDate' in raw && raw.scheduleByDate) {
+    return raw;
+  }
+  const fa = raw as FriendAvailability;
+  const items = Array.isArray(fa.schedule)
+    ? fa.schedule.map((item) => ({
+        id: item.id,
+        title: item.title,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        timeRange: item.timeRange || `${item.startTime} – ${item.endTime}`,
+        startHour: item.startHour,
+        endHour: item.endHour,
+        room: item.room,
+        isBusy: item.isBusy,
+        isPrivate: fa.isPrivate,
+      }))
+    : [];
+
+  return {
+    id: fa.id,
+    name: fa.name,
+    nickname: fa.nickname || fa.name.trim().split(/\s+/)[0] || fa.name,
+    username: fa.username,
+    initials: fa.initials,
+    avatarUrl: fa.avatarUrl,
+    canViewSchedule: fa.canViewSchedule,
+    isPrivate: fa.isPrivate,
+    hasMissingSchedule: fa.hasMissingSchedule,
+    isUnavailable:
+      fa.status === 'unknown' &&
+      fa.hasSchedule === false &&
+      fa.canViewSchedule === false
+        ? true
+        : undefined,
+    privacyNotice: fa.privacyNotice,
+    scheduleByDate: { [anchorDateKey]: items },
+  };
 }
 
 export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
@@ -90,19 +139,48 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
 }) => {
   // Navigation & View Mode State
   const [selectedDate, setSelectedDate] = useState<Date>(
-    initialDate || MOCK_TODAY_DATE
+    () => initialDate || getLocalTodayDate()
   );
   const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
   const isWeekView = viewMode === 'week';
 
+  const resolvedFriendId =
+    friendId || (friend && 'id' in friend ? (friend as any).id : undefined);
+
+  const initialDateKey = useMemo(
+    () => formatDateKey(initialDate || getLocalTodayDate()),
+    [initialDate]
+  );
+
+  // Live friend schedule state
+  const [liveFriend, setLiveFriend] = useState<SharedCalendarFriend | null>(() =>
+    normalizeFriendProp(friend, initialDateKey)
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(() =>
+    isValidUuid(resolvedFriendId)
+  );
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [unreadNotificationCount, setUnreadNotificationCount] =
+    useState<number>(0);
+
+  // Sync initial prop if parent switches selected friend
+  useEffect(() => {
+    setLiveFriend(normalizeFriendProp(friend, formatDateKey(selectedDate)));
+    setFetchError(null);
+  }, [friend, friendId]);
+
+  const activeFriend = liveFriend;
+
   // Resolve friend details
   const friendName =
-    friend?.name ||
+    activeFriend?.name ||
+    (friend as any)?.name ||
     (friend as any)?.displayName ||
-    (friendId ? findSharedFriendById(friendId)?.name : null) ||
-    'Ava Chen';
+    'Friend';
 
   const friendInitials =
+    activeFriend?.initials ||
     (friend as any)?.initials ||
     friendName
       .split(' ')
@@ -111,57 +189,153 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
       .join('')
       .slice(0, 2)
       .toUpperCase() ||
-    'AC';
+    'F';
 
   const isPrivateSchedule =
-    (friend as any)?.isPrivate === true ||
-    (friend as any)?.scheduleState === 'privacy-restricted';
+    activeFriend?.isPrivate === true ||
+    activeFriend?.scheduleState === 'privacy-restricted';
+  const isNonViewablePrivate =
+    isPrivateSchedule && activeFriend?.canViewSchedule === false;
   const hasMissingSchedule =
-    (friend as any)?.hasMissingSchedule === true ||
-    (friend as any)?.scheduleState === 'missing';
+    activeFriend?.hasMissingSchedule === true ||
+    activeFriend?.scheduleState === 'missing';
   const isUnavailableData =
-    (friend as any)?.isUnavailable === true ||
-    (friend as any)?.scheduleState === 'unavailable';
+    activeFriend?.isUnavailable === true ||
+    activeFriend?.scheduleState === 'unavailable' ||
+    Boolean(fetchError && !activeFriend);
 
   // SS-06 Interactive states
   const [isRetrying, setIsRetrying] = useState<boolean>(false);
   const [lastCheckedTime, setLastCheckedTime] = useState<string>(
-    (friend as any)?.lastChecked || (friend as any)?.errorMessage || 'sample error'
+    (friend as any)?.lastChecked ||
+      (friend as any)?.errorMessage ||
+      'Not checked yet'
   );
   const [hasRequestedSchedule, setHasRequestedSchedule] = useState<boolean>(false);
   const [privateNoticeSlot, setPrivateNoticeSlot] =
     useState<ChronologicalScheduleSlot | null>(null);
 
   const isMountedRef = useRef<boolean>(true);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Date and Week Range formatting
+  const dateKey = formatDateKey(selectedDate);
+  const weekDays = useMemo(() => getWeekDaysForDate(selectedDate), [selectedDate]);
+  const weekRange = useMemo(
+    () => formatWeekNavigationRange(selectedDate),
+    [selectedDate]
+  );
+  const weekMondayKey = weekDays[0]?.dateKey || dateKey;
+  const fetchAnchorDate = isWeekView
+    ? weekDays[0]?.date || selectedDate
+    : selectedDate;
+  const fetchKey = isWeekView ? weekMondayKey : dateKey;
+
+  const loadFriendSchedule = useCallback(
+    async (options?: { isRefresh?: boolean; isRetry?: boolean }) => {
+      const isRefresh = options?.isRefresh === true;
+      const isRetry = options?.isRetry === true;
+
+      if (!isValidUuid(resolvedFriendId)) {
+        if (isMountedRef.current) {
+          setIsLoading(false);
+          setRefreshing(false);
+          setIsRetrying(false);
+        }
+        return;
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (isRetry) {
+        setIsRetrying(true);
+      } else {
+        setIsLoading(true);
+      }
+      setFetchError(null);
+
+      try {
+        const [scheduleRes, unreadRes] = await Promise.allSettled([
+          fetchFriendScheduleData({
+            friendId: resolvedFriendId as string,
+            date: fetchAnchorDate,
+            mode: viewMode,
+            signal: controller.signal,
+          }),
+          fetchUnreadNotificationCount(controller.signal),
+        ]);
+
+        if (
+          (scheduleRes.status === 'rejected' &&
+            scheduleRes.reason?.name === 'AbortError') ||
+          (unreadRes.status === 'rejected' &&
+            unreadRes.reason?.name === 'AbortError')
+        ) {
+          return;
+        }
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        if (unreadRes.status === 'fulfilled') {
+          setUnreadNotificationCount(unreadRes.value);
+        }
+
+        if (scheduleRes.status === 'fulfilled') {
+          const fetchedFriend = scheduleRes.value.friend;
+          setLiveFriend((prev) => ({
+            ...fetchedFriend,
+            scheduleByDate: {
+              ...(prev?.id === fetchedFriend.id ? prev.scheduleByDate : {}),
+              ...fetchedFriend.scheduleByDate,
+            },
+          }));
+          setFetchError(null);
+        } else {
+          const errMsg =
+            scheduleRes.reason?.message || 'Schedule service unreachable';
+          const timeStr = new Date().toLocaleTimeString([], {
+            hour: 'numeric',
+            minute: '2-digit',
+          });
+          setLastCheckedTime(`Checked at ${timeStr}: ${errMsg}`);
+          setFetchError(errMsg);
+        }
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsLoading(false);
+          setRefreshing(false);
+          setIsRetrying(false);
+        }
+      }
+    },
+    // fetchKey uniquely identifies the day/week window
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolvedFriendId, viewMode, fetchKey]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
+    loadFriendSchedule({ isRefresh: false });
+
     return () => {
       isMountedRef.current = false;
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
-      }
+      abortControllerRef.current?.abort();
     };
-  }, []);
+  }, [loadFriendSchedule]);
 
   const handleRetryLoad = useCallback(() => {
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
+    loadFriendSchedule({ isRetry: true });
+  }, [loadFriendSchedule]);
 
-    setIsRetrying(true);
-    retryTimerRef.current = setTimeout(() => {
-      retryTimerRef.current = null;
-      if (!isMountedRef.current) return;
-      setIsRetrying(false);
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      setLastCheckedTime(`Checked at ${timeStr}: schedule service unreachable`);
-    }, 700);
-  }, []);
+  const onRefresh = useCallback(() => {
+    loadFriendSchedule({ isRefresh: true });
+  }, [loadFriendSchedule]);
 
   const handleRequestSchedule = useCallback(() => {
     setHasRequestedSchedule(true);
@@ -183,7 +357,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
     }
     if (isPrivateSchedule) {
       return {
-        text: 'Availability only',
+        text: isNonViewablePrivate ? 'Private' : 'Availability only',
         type: 'privacy',
       };
     }
@@ -191,96 +365,33 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
       text: 'Full schedule',
       type: 'full',
     };
-  }, [isUnavailableData, hasMissingSchedule, isPrivateSchedule]);
-
-  // Date and Week Range formatting
-  const dateKey = formatDateKey(selectedDate);
-  const weekDays = getWeekDaysForDate(selectedDate);
-  const weekRange = formatWeekNavigationRange(selectedDate);
+  }, [
+    isUnavailableData,
+    hasMissingSchedule,
+    isPrivateSchedule,
+    isNonViewablePrivate,
+  ]);
 
   const formattedDateTitle = isWeekView
     ? weekRange.main
     : formatHeaderDateTitle(selectedDate);
 
   const formattedDateSubtitle = isWeekView
-    ? (weekRange.isCurrentWeek ? `This Week · ${weekRange.sub}` : `${weekRange.sub}`)
+    ? weekRange.isCurrentWeek
+      ? `This Week · ${weekRange.sub}`
+      : `${weekRange.sub}`
     : formatHeaderDateSubtitle(selectedDate);
 
-  // Helper to fetch schedule slots for any date and friend
+  // Helper to fetch schedule slots for any date and friend from live state
   const getSlotsForDate = useCallback(
     (targetDate: Date): ChronologicalScheduleSlot[] => {
       const targetDateKey = formatDateKey(targetDate);
-
-      // 1. Direct SharedCalendarFriend
-      if (friend && 'scheduleByDate' in friend) {
-        return getChronologicalScheduleForDay(
-          friend as SharedCalendarFriend,
-          targetDateKey
-        );
+      if (!activeFriend) {
+        return [];
       }
-
-      // 2. Lookup by id in shared groups
-      const targetId =
-        friendId || (friend && 'id' in friend ? (friend as any).id : undefined);
-      if (targetId) {
-        const match = findSharedFriendById(targetId);
-        if (match) {
-          return getChronologicalScheduleForDay(match, targetDateKey);
-        }
-      }
-
-      // 3. Lookup by name in shared groups
-      if (friend?.name) {
-        for (const group of SHARED_FRIEND_GROUPS) {
-          const match = group.members.find(
-            (m) => m.name.toLowerCase() === friend.name.toLowerCase()
-          );
-          if (match) {
-            return getChronologicalScheduleForDay(match, targetDateKey);
-          }
-        }
-      }
-
-      // 4. Maria Deborah or FriendAvailability with day-of-week schedule
-      const dayOfWeek = targetDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
-      const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-      const dayKey = dayKeys[dayOfWeek];
-
-      const weeklyDay = MARIA_WEEKLY_SCHEDULE.find((d) => d.id === dayKey);
-      if (weeklyDay && weeklyDay.items && weeklyDay.items.length > 0) {
-        return weeklyDay.items.map((item, idx) => ({
-          id: item.id || `slot-${dayKey}-${idx}`,
-          title: item.title,
-          startTime: item.startTime,
-          endTime: item.endTime,
-          timeRange: item.timeRange || `${item.startTime}–${item.endTime}`,
-          startHour: item.startHour,
-          endHour: item.endHour,
-          room: item.room,
-          isBusy: item.isBusy,
-        }));
-      }
-
-      // 5. Fallback to Ava Chen
-      const defaultAva = findSharedFriendById('shared-1');
-      if (defaultAva) {
-        return getChronologicalScheduleForDay(defaultAva, targetDateKey);
-      }
-
-      return [
-        {
-          id: `free-full-${targetDateKey}`,
-          title: 'Free · 8:00 AM – 6:00 PM',
-          startTime: '8:00 AM',
-          endTime: '6:00 PM',
-          timeRange: '8:00 AM – 6:00 PM',
-          startHour: 8.0,
-          endHour: 18.0,
-          isBusy: false,
-        },
-      ];
+      return getChronologicalScheduleForDay(activeFriend, targetDateKey);
     },
-    [friend, friendId]
+    [activeFriend]
   );
 
   const chronologicalSlots = useMemo(
@@ -306,7 +417,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
   };
 
   const handleToday = () => {
-    setSelectedDate(MOCK_TODAY_DATE);
+    setSelectedDate(getLocalTodayDate());
   };
 
   const handleSelectDayFromWeek = (targetDate: Date) => {
@@ -331,6 +442,14 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.darkGreen}
+            colors={[COLORS.darkGreen]}
+          />
+        }
       >
         <View style={styles.contentContainer}>
           {/* Header: < Shared Tracker (or context title) */}
@@ -499,7 +618,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
               {lastCheckedTime.includes('Checked at') && (
                 <View style={styles.feedbackBanner}>
                   <Text style={styles.feedbackBannerText}>
-                    Checked schedule server. Still temporarily unreachable.
+                    {fetchError || 'Unable to reach schedule server.'}
                   </Text>
                 </View>
               )}
@@ -792,7 +911,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* Privacy-Restricted Banner (UI-31 Chloe Park) */}
+              {/* Privacy-Restricted Banner */}
               {isPrivateSchedule && (
                 <View style={styles.privacyBanner}>
                   <View style={styles.privacyIconBox}>
@@ -816,18 +935,55 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                   </View>
                   <View style={styles.privacyTextCol}>
                     <Text style={styles.privacyTitle}>
-                      {(friend as any)?.privacyNotice || `${friendName} limits what she shares`}
+                      {activeFriend?.privacyNotice ||
+                        `${friendName} limits what they share`}
                     </Text>
                     <Text style={styles.privacySubtitle}>
-                      {(friend as any)?.privacyNoticeSub ||
+                      {activeFriend?.privacyNoticeSub ||
                         'You can see busy and free times. Titles and rooms are hidden.'}
                     </Text>
                   </View>
                 </View>
               )}
 
-              {/* View Rendering: Week View vs Day View */}
-              {isWeekView ? (
+              {/* Loading Indicator */}
+              {isLoading && !refreshing && (
+                <View style={{ paddingVertical: 14, alignItems: 'center', gap: 6 }}>
+                  <ActivityIndicator size="small" color={COLORS.darkGreen} />
+                  <Text style={styles.sharedDateSubtitle}>
+                    Loading {friendName}'s schedule...
+                  </Text>
+                </View>
+              )}
+
+              {/* Inline Retry Banner when refresh/day switch failed */}
+              {fetchError && activeFriend && (
+                <View style={styles.feedbackBanner}>
+                  <Text style={styles.feedbackBannerText}>{fetchError}</Text>
+                  <TouchableOpacity
+                    onPress={handleRetryLoad}
+                    style={{ marginTop: 6 }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.feedbackBannerText, { fontWeight: '700' }]}>
+                      Tap to retry
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* View Rendering: Non-viewable Private vs Week View vs Day View */}
+              {isNonViewablePrivate ? (
+                <View style={styles.sharedUnavailableContainer}>
+                  <Text style={styles.sharedUnavailableTitle}>
+                    Schedule is private
+                  </Text>
+                  <Text style={styles.sharedUnavailableText}>
+                    {activeFriend?.privacyNoticeSub ||
+                      `${friendName} keeps their schedule private.`}
+                  </Text>
+                </View>
+              ) : isWeekView ? (
                 /* ========================================================= */
                 /* WEEK VIEW: COMPLETE MONDAY–SUNDAY WEEKLY SCHEDULE */
                 /* ========================================================= */
@@ -1360,7 +1516,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
             onNavigateTab?.(tab);
           }
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={unreadNotificationCount}
       />
     </SafeAreaView>
   );

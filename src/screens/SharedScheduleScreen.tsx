@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -11,13 +17,13 @@ import {
   TouchableOpacity,
   Modal,
   Pressable,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { COLORS } from '../constants/colors';
 import { FONTS } from '../constants/typography';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
-import { TabId } from '../types/navigation';
 import {
   SharedCalendarFriend,
   SharedFriendGroup,
@@ -26,14 +32,15 @@ import {
   WeeklyCalendarLayoutMode,
   SharedScheduleScreenProps,
   OverlappingFreeWindow,
+  DayWeeklyAvailabilityRow,
 } from '../types/sharedSchedule';
 import {
-  MOCK_TODAY_DATE,
-  SHARED_FRIEND_GROUPS,
+  getLocalTodayDate,
   formatDateKey,
-  calculateOverlappingWindows,
   formatWeekNavigationRange,
-} from '../mock/sharedScheduleData';
+  getWeekDaysForDate,
+} from '../utils/sharedScheduleUtils';
+import { fetchSharedScheduleData } from '../services/sharedScheduleService';
 import { SharedDateNavigation } from '../components/sharedSchedule/SharedDateNavigation';
 import { SharedViewModeToggle } from '../components/sharedSchedule/SharedViewModeToggle';
 import { SharedGroupFilter } from '../components/sharedSchedule/SharedGroupFilter';
@@ -46,20 +53,37 @@ import { FriendScheduleScreen } from './FriendScheduleScreen';
 
 export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
   onNavigateTab,
-  initialGroupId = 'grp-project-team',
-  initialDate = MOCK_TODAY_DATE,
+  initialGroupId = 'all',
+  initialDate,
   onViewFriendSchedule,
 }) => {
   // 1. Date State
-  const [currentDate, setCurrentDate] = useState<Date>(initialDate);
+  const [currentDate, setCurrentDate] = useState<Date>(
+    () => initialDate || getLocalTodayDate()
+  );
 
   // 2. View Mode State ('day' vs 'week') & Weekly Layout Mode ('common-timeline' vs 'multi-person')
   const [viewMode, setViewMode] = useState<SharedViewMode>('day');
   const [weeklyLayoutMode, setWeeklyLayoutMode] =
     useState<WeeklyCalendarLayoutMode>('common-timeline');
 
-  // 3. Friend Group State
+  // 3. Live Friend Group & Overlap State
   const [selectedGroupId, setSelectedGroupId] = useState<string>(initialGroupId);
+  const [groups, setGroups] = useState<SharedFriendGroup[]>([
+    {
+      id: 'all',
+      name: 'All Friends',
+      memberCount: 0,
+      members: [],
+      statusSummary: 'Loading groups...',
+    },
+  ]);
+  const [activeMembers, setActiveMembers] = useState<SharedCalendarFriend[]>([]);
+  const [allFreeWindows, setAllFreeWindows] = useState<OverlappingFreeWindow[]>([]);
+  const [partialWindows, setPartialWindows] = useState<OverlappingFreeWindow[]>([]);
+  const [weeklyRows, setWeeklyRows] = useState<DayWeeklyAvailabilityRow[]>([]);
+  const [totalWeekWindows, setTotalWeekWindows] = useState<number>(0);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
   const [isGroupModalOpen, setIsGroupModalOpen] = useState<boolean>(false);
 
   // 4. Free Window Highlight Toggle
@@ -81,6 +105,15 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
   const [selectedFriend, setSelectedFriend] =
     useState<SharedCalendarFriend | null>(null);
 
+  // 7. Loading, Refreshing, and Error State
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [isFetching, setIsFetching] = useState<boolean>(false);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const isMountedRef = useRef<boolean>(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const handleOpenFriendSchedule = useCallback(
     (friend: SharedCalendarFriend) => {
       if (onViewFriendSchedule) {
@@ -92,34 +125,116 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
     [onViewFriendSchedule]
   );
 
-  // 7. Pull to Refresh State
-  const [refreshing, setRefreshing] = useState<boolean>(false);
+  // Current Date Key & Week Anchor Key (in week mode, anchor by Monday so intra-week taps don't refetch)
+  const dateKey = useMemo(() => formatDateKey(currentDate), [currentDate]);
+  const weekMondayKey = useMemo(
+    () => getWeekDaysForDate(currentDate)[0]?.dateKey || dateKey,
+    [currentDate, dateKey]
+  );
+  const fetchAnchorDate = useMemo(() => {
+    if (viewMode === 'week') {
+      return getWeekDaysForDate(currentDate)[0]?.date || currentDate;
+    }
+    return currentDate;
+  }, [viewMode, currentDate]);
+  const fetchKey = viewMode === 'week' ? weekMondayKey : dateKey;
+
+  const loadSharedSchedule = useCallback(
+    async (options?: { isRefresh?: boolean }) => {
+      const isRefresh = options?.isRefresh === true;
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setIsFetching(true);
+      }
+      setLoadError(null);
+
+      try {
+        const result = await fetchSharedScheduleData({
+          groupId: selectedGroupId,
+          date: fetchAnchorDate,
+          mode: viewMode,
+          signal: controller.signal,
+        });
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        if (result.resolvedGroupId !== selectedGroupId) {
+          setSelectedGroupId(result.resolvedGroupId);
+        }
+        setGroups(result.groups);
+        setActiveMembers(result.members);
+        setAllFreeWindows(result.allFreeWindows);
+        setPartialWindows(result.partialWindows);
+        setWeeklyRows(result.weeklyRows);
+        setTotalWeekWindows(result.totalWeekWindows);
+        setUnreadNotificationCount(result.unreadCount);
+        setLoadError(result.errorMessage);
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMountedRef.current) {
+          return;
+        }
+        setLoadError(
+          err?.message || 'Unable to load shared schedules. Pull down to retry.'
+        );
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsInitialLoading(false);
+          setIsFetching(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    // fetchKey uniquely identifies the date/week being fetched
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedGroupId, viewMode, fetchKey]
+  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    loadSharedSchedule({ isRefresh: false });
+
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, [loadSharedSchedule]);
+
+  // Clear open window modal when switching date, group, or mode
+  useEffect(() => {
+    setSelectedFreeWindow(null);
+    setIsEmptyFreeTimeModalOpen(false);
+  }, [dateKey, selectedGroupId, viewMode]);
 
   // Active Group
   const activeGroup: SharedFriendGroup = useMemo(() => {
     return (
-      SHARED_FRIEND_GROUPS.find((g) => g.id === selectedGroupId) ||
-      SHARED_FRIEND_GROUPS[0]
+      groups.find((g) => g.id === selectedGroupId) ||
+      groups[0] || {
+        id: 'all',
+        name: 'All Friends',
+        memberCount: activeMembers.length,
+        members: activeMembers,
+      }
     );
-  }, [selectedGroupId]);
+  }, [groups, selectedGroupId, activeMembers]);
 
-  // Current Date Key
-  const dateKey = useMemo(() => formatDateKey(currentDate), [currentDate]);
-
-  // Check if current date is today's reference date
+  // Check if current date is today's local date
   const isToday = useMemo(() => {
-    return formatDateKey(currentDate) === formatDateKey(MOCK_TODAY_DATE);
+    return formatDateKey(currentDate) === formatDateKey(getLocalTodayDate());
   }, [currentDate]);
 
-  // Check if current week matches reference week
+  // Check if current week matches current local week
   const isCurrentWeek = useMemo(() => {
     return formatWeekNavigationRange(currentDate).isCurrentWeek;
   }, [currentDate]);
-
-  // Overlapping Free Windows for current date and friends
-  const { allFreeWindows, partialWindows } = useMemo(() => {
-    return calculateOverlappingWindows(activeGroup.members, dateKey);
-  }, [activeGroup.members, dateKey]);
 
   const combinedWindows = useMemo(() => {
     return [...allFreeWindows, ...partialWindows];
@@ -143,7 +258,7 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
   }, []);
 
   const handleToday = useCallback(() => {
-    setCurrentDate(MOCK_TODAY_DATE);
+    setCurrentDate(getLocalTodayDate());
   }, []);
 
   // Weekly navigation handlers (SS-03)
@@ -164,16 +279,13 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
   }, []);
 
   const handleThisWeek = useCallback(() => {
-    setCurrentDate(MOCK_TODAY_DATE);
+    setCurrentDate(getLocalTodayDate());
   }, []);
 
   // Pull-to-refresh
   const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 600);
-  }, []);
+    loadSharedSchedule({ isRefresh: true });
+  }, [loadSharedSchedule]);
 
   // =========================================================================
   // SS-05: INDIVIDUAL FRIEND SCHEDULE SCREEN NAVIGATION
@@ -245,6 +357,22 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Error Banner with Retry */}
+          {loadError && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryPill}
+                onPress={() => loadSharedSchedule({ isRefresh: false })}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading shared schedules"
+              >
+                <Text style={styles.retryPillText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* ================= 2. DATE / WEEK NAVIGATION ================= */}
           <SharedDateNavigation
             currentDate={currentDate}
@@ -267,18 +395,28 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
 
           {/* ================= 4. FRIEND GROUP FILTER ================= */}
           <SharedGroupFilter
-            groups={SHARED_FRIEND_GROUPS}
+            groups={groups}
             selectedGroupId={selectedGroupId}
             onSelectGroup={(g) => setSelectedGroupId(g.id)}
             onOpenSelector={() => setIsGroupModalOpen(true)}
           />
 
+          {/* Loading Indicator */}
+          {(isInitialLoading || isFetching) && !refreshing && (
+            <View style={styles.loadingBanner}>
+              <ActivityIndicator size="small" color={COLORS.darkGreen} />
+              <Text style={styles.loadingBannerText}>
+                Loading shared schedules...
+              </Text>
+            </View>
+          )}
+
           {/* ================= 5. WEEKLY OR DAILY SHARED CALENDAR ================= */}
-          {viewMode === 'week' ? (
+          {!isInitialLoading && viewMode === 'week' ? (
             <WeeklySharedCalendar
               currentDate={currentDate}
               onSelectDate={(date) => setCurrentDate(date)}
-              friends={activeGroup.members}
+              friends={activeMembers}
               layoutMode={weeklyLayoutMode}
               onLayoutModeChange={(mode) => setWeeklyLayoutMode(mode)}
               onFriendPress={(friend) => handleOpenFriendSchedule(friend)}
@@ -289,11 +427,13 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
                 setCurrentDate(date);
                 setViewMode('day');
               }}
+              weeklyRows={weeklyRows}
+              totalWeekWindows={totalWeekWindows}
             />
-          ) : (
+          ) : !isInitialLoading ? (
             <>
               {/* ================= 5A. OVERLAPPING FREE WINDOW BANNER (SS-04) ================= */}
-              {activeGroup.members.length > 0 && (
+              {activeMembers.length > 0 && (
                 <SharedFreeWindowBanner
                   freeWindows={allFreeWindows}
                   currentDate={currentDate}
@@ -312,7 +452,7 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
               <DailySharedCalendar
                 date={currentDate}
                 dateKey={dateKey}
-                friends={activeGroup.members}
+                friends={activeMembers}
                 overlappingWindows={combinedWindows}
                 highlightFreeWindows={highlightFreeWindows}
                 selectedWindowId={selectedFreeWindow?.id}
@@ -323,7 +463,7 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
                 }
               />
             </>
-          )}
+          ) : null}
         </View>
       </ScrollView>
 
@@ -456,14 +596,14 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={unreadNotificationCount}
       />
 
       {/* ================= 9. FRIEND GROUP SELECTOR BOTTOM SHEET (SS-02) ================= */}
       <FriendGroupSelectorModal
         visible={isGroupModalOpen}
         onClose={() => setIsGroupModalOpen(false)}
-        groups={SHARED_FRIEND_GROUPS}
+        groups={groups}
         selectedGroupId={selectedGroupId}
         onSelectGroup={(g) => setSelectedGroupId(g.id)}
       />
@@ -476,7 +616,7 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
           setIsEmptyFreeTimeModalOpen(false);
         }}
         window={selectedFreeWindow}
-        friends={activeGroup.members}
+        friends={activeMembers.length > 0 ? activeMembers : activeGroup.members}
         date={currentDate}
         isEmptyState={isEmptyFreeTimeModalOpen}
         onSwitchToWeek={() => {
@@ -531,6 +671,54 @@ const styles = StyleSheet.create({
     backgroundColor: '#E6ECE4',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#642420',
+    lineHeight: 17,
+  },
+  retryPill: {
+    backgroundColor: '#7A2E29',
+    borderRadius: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.white,
+  },
+  loadingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(91, 105, 85, 0.08)',
+  },
+  loadingBannerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: COLORS.darkGreen,
   },
 
   /* Week Placeholder (SS-03 slot) */

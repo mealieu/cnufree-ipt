@@ -34,17 +34,32 @@ export interface SharedCalendarFriend {
   id: string;
   name: string;
   nickname?: string;
+  username?: string;
   initials: string;
   avatarUrl?: string;
+  canViewSchedule?: boolean;
   isPrivate?: boolean; // SS-06 privacy-restricted indicator
   hasMissingSchedule?: boolean; // SS-06 missing-schedule indicator
   isUnavailable?: boolean; // SS-06 unavailable-data indicator
   scheduleState?: ScheduleDataState; // SS-06 explicit state discriminator
   privacyNotice?: string; // e.g. "Chloe limits what she shares"
   privacyNoticeSub?: string; // e.g. "You can see busy and free times. Titles and rooms are hidden."
-  errorMessage?: string; // e.g. "sample error"
-  lastChecked?: string; // e.g. "sample error"
+  errorMessage?: string;
+  lastChecked?: string;
   scheduleByDate: Record<string, SharedScheduleItem[]>; // Keyed by ISO date string 'YYYY-MM-DD'
+}
+
+export interface ChronologicalScheduleSlot {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  timeRange?: string;
+  startHour: number;
+  endHour: number;
+  room?: string;
+  isBusy: boolean;
+  isPrivate?: boolean;
 }
 
 export interface SharedFriendGroup {
@@ -165,6 +180,8 @@ export interface WeeklySharedCalendarProps {
   onFriendPress?: (friend: SharedCalendarFriend) => void;
   onScheduleItemPress?: (item: SharedScheduleItem, friend: SharedCalendarFriend) => void;
   onOpenDayView?: (date: Date) => void;
+  weeklyRows?: DayWeeklyAvailabilityRow[];
+  totalWeekWindows?: number;
 }
 
 export interface SharedGroupFilterProps {
