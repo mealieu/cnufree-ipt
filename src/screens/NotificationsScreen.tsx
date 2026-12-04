@@ -806,7 +806,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={unreadCount > 0 ? unreadCount : 3}
+        notificationBadgeCount={unreadCount}
       />
     </SafeAreaView>
   );

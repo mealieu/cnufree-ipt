@@ -33,7 +33,7 @@ interface TabItemConfig {
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   activeTab,
   onTabChange,
-  notificationBadgeCount = 3,
+  notificationBadgeCount = 0,
 }) => {
   const tabs: TabItemConfig[] = [
     {
