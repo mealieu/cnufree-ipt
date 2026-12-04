@@ -20,7 +20,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import Svg, { Path, Circle } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { COLORS } from '../constants/colors';
 import { FONTS } from '../constants/typography';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
@@ -327,34 +327,6 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
           {/* ================= 1. SCREEN HEADER ================= */}
           <View style={styles.topHeaderRow}>
             <Text style={styles.screenTitle}>Shared Tracker</Text>
-
-            {/* Top Right Group Action Button */}
-            <TouchableOpacity
-              style={styles.topActionButton}
-              onPress={() => {
-                // Architectural context: switch or view group info
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel="Shared Tracker Group Info"
-              accessibilityRole="button"
-            >
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                <Circle cx="9" cy="8" r="3.2" stroke="#253A2A" strokeWidth={2} />
-                <Path
-                  d="M2.5 19C2.5 15.5 5 13.5 9 13.5C11.5 13.5 13.2 14.5 14 16.2"
-                  stroke="#253A2A"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                />
-                <Circle cx="16.5" cy="9.5" r="2.6" stroke="#253A2A" strokeWidth={2} />
-                <Path
-                  d="M13.5 19C13.5 16.8 15 15.2 17 15.2C19.2 15.2 21.5 16.5 21.5 19"
-                  stroke="#253A2A"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                />
-              </Svg>
-            </TouchableOpacity>
           </View>
 
           {/* Error Banner with Retry */}
@@ -651,26 +623,18 @@ const styles = StyleSheet.create({
 
   /* 1. Screen Header */
   topHeaderRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 4,
+    paddingTop: 18,
+    paddingBottom: 8,
   },
   screenTitle: {
     fontFamily: FONTS.bold,
-    fontSize: 27,
-    color: '#152419',
-    letterSpacing: -0.4,
-  },
-  topActionButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#E6ECE4',
-    alignItems: 'center',
-    justifyContent: 'center',
+    fontSize: 28,
+    color: COLORS.darkGreen,
+    letterSpacing: -0.3,
+    textAlign: 'center',
   },
   errorBanner: {
     flexDirection: 'row',
