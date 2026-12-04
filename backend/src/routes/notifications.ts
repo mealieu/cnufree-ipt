@@ -6,6 +6,7 @@ import { validate } from '../middleware/validate';
 import {
   listNotificationsQuerySchema,
   notificationIdParamSchema,
+  sendPingSchema,
 } from '../schemas/notifications.schema';
 
 const notificationsRouter = Router();
@@ -41,6 +42,12 @@ notificationsRouter.patch(
 notificationsRouter.patch(
   '/read-all',
   asyncHandler(NotificationController.markAllAsRead)
+);
+
+notificationsRouter.post(
+  '/ping',
+  validate({ body: sendPingSchema }),
+  asyncHandler(NotificationController.sendPing)
 );
 
 export { notificationsRouter };

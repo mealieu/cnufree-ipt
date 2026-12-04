@@ -480,7 +480,12 @@ export function computeRealtimeStatus(params: {
     (b) => b.startMinutes > params.evaluatedMinutes
   );
 
-  const untilMin = nextBusy ? nextBusy.startMinutes : dayEndMin;
+  // [HS-08] Do not emit a past "9:00 PM" untilTime once current time is at or past 9:00 PM
+  const untilMin = nextBusy
+    ? nextBusy.startMinutes
+    : params.evaluatedMinutes < dayEndMin
+      ? dayEndMin
+      : null;
   const nextActivity = nextBusy
     ? params.isPrivate
       ? `${nextBusy.startTime} Busy`
@@ -489,7 +494,7 @@ export function computeRealtimeStatus(params: {
 
   return {
     status: 'free',
-    untilTime: formatMinutes12h(untilMin),
+    untilTime: untilMin !== null ? formatMinutes12h(untilMin) : null,
     currentActivity: null,
     nextActivity,
     freeSlots,

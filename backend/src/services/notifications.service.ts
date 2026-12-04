@@ -40,6 +40,8 @@ export class NotificationService {
     let targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list' =
       'friends_list';
 
+    const metadata = (row.metadata as Record<string, unknown>) || {};
+
     switch (row.category) {
       case 'friend_request_received':
         actionText = 'sent you a friend request';
@@ -52,9 +54,15 @@ export class NotificationService {
         targetScreen = 'friends_list';
         break;
       case 'friend_schedule_updated':
-        actionText = 'updated their schedule';
-        badgeLabel = 'Schedule update';
-        targetScreen = 'friend_schedule';
+        if (metadata.type === 'availability_ping') {
+          actionText = 'pinged you to catch up';
+          badgeLabel = 'Ping';
+          targetScreen = 'friend_schedule';
+        } else {
+          actionText = 'updated their schedule';
+          badgeLabel = 'Schedule update';
+          targetScreen = 'friend_schedule';
+        }
         break;
       default:
         actionText = row.title;
@@ -620,5 +628,133 @@ export class NotificationService {
       );
       return { notifiedCount: 0 };
     }
+  }
+
+  /**
+   * [HS-07] Sends and persists an availability ping notification to a connected friend.
+   * Validates self-ping, block-list status, and active friendship before inserting.
+   */
+  static async sendAvailabilityPing(
+    client: TypedSupabaseClient,
+    senderId: string,
+    targetUserId: string,
+    customMessage?: string
+  ): Promise<{ notification: FormattedNotificationResponse }> {
+    if (senderId === targetUserId) {
+      throw new AppError(
+        400,
+        'CANNOT_PING_SELF',
+        'You cannot send an availability ping to yourself.'
+      );
+    }
+
+    const [userId1, userId2] =
+      senderId < targetUserId
+        ? [senderId, targetUserId]
+        : [targetUserId, senderId];
+
+    const [blockedRes, friendshipRes, senderProfileRes] = await Promise.all([
+      client
+        .from('blocked_users')
+        .select('id')
+        .or(
+          `and(blocker_id.eq.${senderId},blocked_id.eq.${targetUserId}),and(blocker_id.eq.${targetUserId},blocked_id.eq.${senderId})`
+        )
+        .limit(1),
+      client
+        .from('friendships')
+        .select('id')
+        .eq('user_id_1', userId1)
+        .eq('user_id_2', userId2)
+        .maybeSingle(),
+      client
+        .from('profiles')
+        .select('id, full_name, first_name, last_name, username, avatar_url')
+        .eq('id', senderId)
+        .maybeSingle(),
+    ]);
+
+    if (blockedRes.error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to verify block status: ${blockedRes.error.message}`
+      );
+    }
+
+    if (blockedRes.data && blockedRes.data.length > 0) {
+      throw new AppError(
+        403,
+        'USER_BLOCKED',
+        'Cannot send an availability ping to this user.'
+      );
+    }
+
+    if (friendshipRes.error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to verify friendship: ${friendshipRes.error.message}`
+      );
+    }
+
+    if (!friendshipRes.data) {
+      throw new AppError(
+        403,
+        'NOT_FRIENDS',
+        'You can only ping users who are in your friends list.'
+      );
+    }
+
+    const senderProfile = senderProfileRes.data;
+    const senderName =
+      senderProfile?.full_name ||
+      `${senderProfile?.first_name || ''} ${senderProfile?.last_name || ''}`.trim() ||
+      senderProfile?.username ||
+      'A friend';
+
+    const detailText = customMessage
+      ? `${senderName}: ${customMessage}`
+      : `${senderName} pinged you to check if you're free to catch up!`;
+
+    const { data: inserted, error: insertErr } = await client
+      .from('notifications')
+      .insert({
+        user_id: targetUserId,
+        actor_id: senderId,
+        category: 'friend_schedule_updated',
+        title: 'Availability Ping',
+        detail_text: detailText,
+        is_read: false,
+        metadata: {
+          type: 'availability_ping',
+          action: 'ping',
+          actorUsername: senderProfile?.username || '',
+        } as Json,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr || !inserted) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to send availability ping: ${insertErr?.message || 'Insert failed'}`
+      );
+    }
+
+    return {
+      notification: this.formatNotification(
+        inserted,
+        senderProfile
+          ? {
+              id: senderProfile.id,
+              full_name: senderName,
+              username: senderProfile.username,
+              avatar_url: senderProfile.avatar_url,
+            }
+          : null
+      ),
+    };
   }
 }

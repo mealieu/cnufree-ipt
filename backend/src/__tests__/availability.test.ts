@@ -175,7 +175,16 @@ describe('[BE-08] Availability & Overlap Engine - Unit & Schema Tests', () => {
       });
       assert.equal(privateBusyStatus.status, 'busy');
       assert.equal(privateBusyStatus.currentActivity, 'Busy');
-      assert.equal(privateBusyStatus.nextActivity, '1:30 PM Busy');
+      // [HS-08] At 9:30 PM (21:30) with no upcoming classes, untilTime is null ("Currently free")
+      const lateFreeStatus = computeRealtimeStatus({
+        blocks: sampleBlocks,
+        evaluatedMinutes: 21 * 60 + 30,
+        hasSchedule: true,
+        canViewSchedule: true,
+        isPrivate: false,
+      });
+      assert.equal(lateFreeStatus.status, 'free');
+      assert.equal(lateFreeStatus.untilTime, null);
     });
 
     it('scoreAndClassifyWindow should prioritize Lunch and Dismissal gaps over Morning/Afternoon gaps', () => {

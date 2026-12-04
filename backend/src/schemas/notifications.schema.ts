@@ -25,6 +25,19 @@ export const notificationIdParamSchema = z.object({
 
 export type NotificationIdParams = z.infer<typeof notificationIdParamSchema>;
 
+export const sendPingSchema = z.object({
+  targetUserId: z
+    .string()
+    .uuid('Target user ID must be a valid UUID.'),
+  message: z
+    .string()
+    .trim()
+    .max(200, 'Ping message cannot exceed 200 characters.')
+    .optional(),
+});
+
+export type SendPingInput = z.infer<typeof sendPingSchema>;
+
 export interface ActorPreview {
   id: string;
   fullName: string;

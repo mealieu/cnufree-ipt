@@ -117,12 +117,30 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
       ) {
         rawPercent = ((parsedHour - dayStartHour) / totalHours) * 100;
       } else {
-        rawPercent = count > 1 ? (idx / (count - 1)) * 84 + 2 : 2;
+        rawPercent = count > 1 ? (idx / (count - 1)) * 100 : 0;
       }
 
-      // Clamp within card width and prevent adjacent label collisions
-      const clampedLeft = Math.max(2, Math.min(rawPercent, 84));
-      return { label, leftPercent: clampedLeft };
+      const clampedPercent = Math.max(0, Math.min(rawPercent, 100));
+      // [HS-08] Right-align markers near the end of the track so labels never wrap or clip on 320px–360px screens
+      if (clampedPercent >= 76) {
+        return {
+          label,
+          align: 'right' as const,
+          offsetPercent: Math.max(0, Math.min(100 - clampedPercent, 22)),
+        };
+      }
+      if (clampedPercent <= 15) {
+        return {
+          label,
+          align: 'left' as const,
+          offsetPercent: clampedPercent,
+        };
+      }
+      return {
+        label,
+        align: 'center' as const,
+        offsetPercent: clampedPercent,
+      };
     });
   }, [timeMarkers, dayStartHour, dayEndHour, totalHours]);
 
@@ -187,10 +205,16 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
                 key={`${marker.label}-${idx}`}
                 style={[
                   styles.markerPositionWrapper,
-                  { left: `${marker.leftPercent}%` },
+                  marker.align === 'right'
+                    ? { right: `${marker.offsetPercent}%`, alignItems: 'flex-end' }
+                    : marker.align === 'center'
+                      ? { left: `${marker.offsetPercent}%`, transform: [{ translateX: -24 }] }
+                      : { left: `${marker.offsetPercent}%`, alignItems: 'flex-start' },
                 ]}
               >
-                <Text style={styles.markerText}>{marker.label}</Text>
+                <Text style={styles.markerText} numberOfLines={1}>
+                  {marker.label}
+                </Text>
               </View>
             ))}
           </View>
@@ -259,10 +283,16 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
                 key={`${marker.label}-${idx}`}
                 style={[
                   styles.markerPositionWrapper,
-                  { left: `${marker.leftPercent}%` },
+                  marker.align === 'right'
+                    ? { right: `${marker.offsetPercent}%`, alignItems: 'flex-end' }
+                    : marker.align === 'center'
+                      ? { left: `${marker.offsetPercent}%`, transform: [{ translateX: -24 }] }
+                      : { left: `${marker.offsetPercent}%`, alignItems: 'flex-start' },
                 ]}
               >
-                <Text style={styles.markerText}>{marker.label}</Text>
+                <Text style={styles.markerText} numberOfLines={1}>
+                  {marker.label}
+                </Text>
               </View>
             ))}
           </View>

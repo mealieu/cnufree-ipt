@@ -51,6 +51,7 @@ import { TabId } from '../types/navigation';
 import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
 import { authService } from '../services/authService';
 import {
+  fetchGroupAvailability,
   fetchHomeDashboardData,
   isFriendScheduleRestricted,
 } from '../services/dashboardService';
@@ -82,6 +83,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
 
   // Request Status State
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [isGroupFiltering, setIsGroupFiltering] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -98,7 +100,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
 
   // Mounted & AbortController refs to prevent stale updates on unmounted screen
   const isMountedRef = useRef<boolean>(true);
+  const hasLoadedOnceRef = useRef<boolean>(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const selectedGroupRef = useRef<FriendGroupId>(selectedGroup);
+  selectedGroupRef.current = selectedGroup;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -118,7 +123,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
   const loadDashboard = useCallback(
     async (options?: { isRefresh?: boolean; groupOverride?: FriendGroupId }) => {
       const isRefresh = options?.isRefresh === true;
-      const targetGroup = options?.groupOverride ?? selectedGroup;
+      const targetGroup = options?.groupOverride ?? selectedGroupRef.current;
 
       abortControllerRef.current?.abort();
       const controller = new AbortController();
@@ -126,10 +131,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
 
       if (isRefresh) {
         setRefreshing(true);
-      } else {
-        setIsInitialLoading((prev) =>
-          friendsList.length === 0 && scheduleActivities.length === 0 ? true : prev
-        );
+      } else if (!hasLoadedOnceRef.current) {
+        setIsInitialLoading(true);
       }
       setLoadError(null);
 
@@ -143,6 +146,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
           return;
         }
 
+        hasLoadedOnceRef.current = true;
         setScheduleActivities(result.scheduleActivities);
         setFriendGroups(result.groups);
         setFriendsList(result.friends);
@@ -174,26 +178,71 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
         }
       }
     },
-    [selectedGroup, friendsList.length, scheduleActivities.length]
+    []
   );
 
-  // Fetch live data whenever Home is the active view or the selected group changes
+  // [HS-09] Fetch ONLY group-filtered availability when switching Friend Group pills
+  const loadGroupAvailability = useCallback(
+    async (groupId: FriendGroupId) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setIsGroupFiltering(true);
+      setLoadError(null);
+
+      try {
+        const result = await fetchGroupAvailability({
+          groupId,
+          userActivities: scheduleActivities,
+          groups: friendGroups,
+          signal: controller.signal,
+        });
+
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        setFriendsList(result.friends);
+        setBestWindow(result.bestWindow);
+        setLoadError(result.errorMessage);
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMountedRef.current) {
+          return;
+        }
+        setLoadError(
+          err?.message || 'Unable to load group availability. Pull down to retry.'
+        );
+      } finally {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsGroupFiltering(false);
+        }
+      }
+    },
+    [scheduleActivities, friendGroups]
+  );
+
+  // Fetch live data on mount or when returning to Home from another tab/screen
   useEffect(() => {
     if (activeTab === 'home' && viewingSchedulePerson === null) {
-      loadDashboard({ isRefresh: false, groupOverride: selectedGroup });
+      loadDashboard({ isRefresh: false, groupOverride: selectedGroupRef.current });
     }
-  }, [activeTab, viewingSchedulePerson, selectedGroup]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, viewingSchedulePerson, loadDashboard]);
 
   const onRefresh = useCallback(() => {
     loadDashboard({ isRefresh: true });
   }, [loadDashboard]);
 
-  const handleSelectGroup = useCallback((groupId: FriendGroupId) => {
-    setSelectedGroup(groupId);
-    setShowAllFree(false);
-    setShowAllBusy(false);
-    setShowAllUnknown(false);
-  }, []);
+  const handleSelectGroup = useCallback(
+    (groupId: FriendGroupId) => {
+      setSelectedGroup(groupId);
+      setShowAllFree(false);
+      setShowAllBusy(false);
+      setShowAllUnknown(false);
+      loadGroupAvailability(groupId);
+    },
+    [loadGroupAvailability]
+  );
 
   // Filtered friends for active group
   const filteredFriends = useMemo(() => {
@@ -368,7 +417,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
           {/* 4. Friends' Availability Overview */}
           <AvailabilityOverview
             friends={filteredFriends}
-            isLoading={isInitialLoading || refreshing}
+            isLoading={isInitialLoading || refreshing || isGroupFiltering}
           />
 
           {/* 5. Friends' Availability Timeline Slider */}

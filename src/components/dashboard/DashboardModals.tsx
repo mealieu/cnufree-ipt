@@ -7,12 +7,17 @@ import {
   StyleSheet,
   Platform,
   Share,
+  Image,
+  ActivityIndicator,
 } from 'react-native';
 import { FriendAvailability, BestWindow } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
-import { isFriendScheduleRestricted } from '../../services/dashboardService';
+import {
+  isFriendScheduleRestricted,
+  sendAvailabilityPing,
+} from '../../services/dashboardService';
 import {
   formatStandardTime,
   normalizeEmbeddedTimes,
@@ -36,11 +41,17 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onCompareTimetable,
 }) => {
   const [pingSent, setPingSent] = useState(false);
+  const [isSendingPing, setIsSendingPing] = useState(false);
+  const [pingError, setPingError] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
 
-  // Reset in-modal ping confirmation whenever modal closes or target friend changes
+  // Reset in-modal ping confirmation, error, and avatar fallback state whenever modal closes or friend changes
   useEffect(() => {
+    setAvatarError(false);
     if (!visible) {
       setPingSent(false);
+      setIsSendingPing(false);
+      setPingError(null);
     }
   }, [visible, friend?.id]);
 
@@ -82,8 +93,20 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
           ? '● VACANT NOW'
           : '■ CURRENTLY OCCUPIED';
 
-  const handleSendPing = () => {
-    setPingSent(true);
+  const handleSendPing = async () => {
+    if (isSendingPing) return;
+    setIsSendingPing(true);
+    setPingError(null);
+    try {
+      await sendAvailabilityPing(friend.id);
+      setPingSent(true);
+    } catch (err: any) {
+      setPingError(
+        err?.message || 'Unable to send availability ping. Please try again.'
+      );
+    } finally {
+      setIsSendingPing(false);
+    }
   };
 
   return (
@@ -99,7 +122,21 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
 
           <View style={modalStyles.headerRow}>
             <View style={modalStyles.personHeaderLeft}>
-              <UserAvatarSilhouette size={48} color="#758A78" />
+              {friend.avatarUrl && !avatarError ? (
+                <Image
+                  source={{ uri: friend.avatarUrl }}
+                  style={modalStyles.avatarImage}
+                  onError={() => setAvatarError(true)}
+                />
+              ) : friend.initials ? (
+                <View style={modalStyles.initialsAvatar}>
+                  <Text style={modalStyles.initialsAvatarText}>
+                    {friend.initials.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+              ) : (
+                <UserAvatarSilhouette size={48} color="#758A78" />
+              )}
               <View style={modalStyles.personHeaderText}>
                 <Text style={modalStyles.sheetTitle}>{friend.name}</Text>
                 <Text style={modalStyles.sheetSubtitle}>
@@ -196,10 +233,16 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             )}
           </View>
 
+          {pingError && (
+            <View style={modalStyles.errorBanner}>
+              <Text style={modalStyles.errorBannerText}>{pingError}</Text>
+            </View>
+          )}
+
           {pingSent && (
             <View style={modalStyles.feedbackBanner}>
               <Text style={modalStyles.feedbackBannerText}>
-                ✓ Availability ping sent to {friend.name.split(' ')[0]}! They’ll see that you’re looking to catch up.
+                ✓ Availability ping sent to {friend.name.split(' ')[0]}! They’ll receive a notification.
               </Text>
             </View>
           )}
@@ -224,15 +267,21 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
               style={[
                 modalStyles.primaryActionButton,
                 pingSent && modalStyles.primaryActionButtonSent,
+                isSendingPing && modalStyles.primaryActionButtonDisabled,
               ]}
               onPress={pingSent ? onClose : handleSendPing}
+              disabled={isSendingPing}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel={pingSent ? 'Done' : `Send availability ping to ${friend.name}`}
             >
-              <Text style={modalStyles.primaryActionButtonText}>
-                {pingSent ? 'Done' : 'Send Ping'}
-              </Text>
+              {isSendingPing ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <Text style={modalStyles.primaryActionButtonText}>
+                  {pingSent ? 'Done' : 'Send Ping'}
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -421,6 +470,28 @@ const modalStyles = StyleSheet.create({
     marginLeft: 12,
     flex: 1,
   },
+  avatarImage: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderColor: COLORS.avatarCircleBorder,
+  },
+  initialsAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.avatarCircleBg,
+    borderWidth: 1.5,
+    borderColor: COLORS.avatarCircleBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  initialsAvatarText: {
+    fontFamily: FONTS.bold,
+    fontSize: 16,
+    color: COLORS.darkGreen,
+  },
   sheetEyebrow: {
     fontFamily: FONTS.bold,
     fontSize: 11,
@@ -549,6 +620,21 @@ const modalStyles = StyleSheet.create({
     color: '#173A22',
     lineHeight: 17,
   },
+  errorBanner: {
+    backgroundColor: '#F6E9E7',
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
+  errorBannerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#642420',
+    lineHeight: 17,
+  },
   actionButtonsRow: {
     flexDirection: 'row',
     gap: 10,
@@ -581,6 +667,9 @@ const modalStyles = StyleSheet.create({
   },
   primaryActionButtonSent: {
     backgroundColor: '#38533F',
+  },
+  primaryActionButtonDisabled: {
+    opacity: 0.7,
   },
   primaryActionButtonText: {
     fontFamily: FONTS.bold,

@@ -361,4 +361,18 @@ describe('[BE-11] HTTP Integration - Endpoint & Route Protection Tests', () => {
     assert.equal(body.success, false);
     assert.equal(body.error.code, 'UNAUTHORIZED');
   });
+
+  it('POST /api/notifications/ping should return 401 UNAUTHORIZED without token', async () => {
+    const res = await fetch(`${baseUrl}/api/notifications/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetUserId: '11111111-1111-4111-8111-111111111111',
+      }),
+    });
+    assert.equal(res.status, 401);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, 'UNAUTHORIZED');
+  });
 });

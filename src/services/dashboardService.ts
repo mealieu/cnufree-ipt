@@ -827,3 +827,138 @@ export async function fetchHomeDashboardData(options: {
     errorMessage,
   };
 }
+
+/**
+ * [HS-09] Fetches ONLY group-filtered friend availability and Best Window (`GET /api/availability/dashboard?groupId=...`)
+ * without redundantly re-fetching `/api/schedules`, `/api/groups`, or `/api/notifications/unread-count`.
+ */
+export async function fetchGroupAvailability(options: {
+  groupId: FriendGroupId;
+  userActivities: ScheduleActivity[];
+  groups?: FriendGroupOption[];
+  signal?: AbortSignal;
+}): Promise<{
+  friends: FriendAvailability[];
+  bestWindow: BestWindow | null;
+  errorMessage: string | null;
+}> {
+  const { groupId, userActivities, groups = [], signal } = options;
+  const today = getLocalTodayInfo();
+  const timezone = resolveClientTimezone();
+
+  const queryGroupId =
+    groupId === 'all' || UUID_REGEX.test(groupId) ? groupId : 'all';
+
+  const availabilityUrl = `${API_BASE_URL}/availability/dashboard?groupId=${encodeURIComponent(
+    queryGroupId
+  )}&date=${encodeURIComponent(today.dateKey)}&timezone=${encodeURIComponent(
+    timezone
+  )}&includeOwnSchedule=false`;
+
+  const groupNameMap = new Map<string, string>();
+  for (const g of groups) {
+    if (g.id !== 'all') {
+      groupNameMap.set(g.id, g.label);
+    }
+  }
+
+  const payload = await fetchJson<BackendDashboardPayload>(
+    availabilityUrl,
+    signal
+  );
+
+  if (Array.isArray(payload?.groups)) {
+    for (const g of payload.groups) {
+      if (!groupNameMap.has(g.id)) {
+        groupNameMap.set(g.id, g.name);
+      }
+    }
+  }
+
+  const friends: FriendAvailability[] = (payload?.friends || []).map((f) => {
+    const friendGroupIds = Array.isArray(f.groupIds) ? f.groupIds : [];
+    const resolvedLabels = friendGroupIds
+      .map((gid) => groupNameMap.get(gid))
+      .filter((lbl): lbl is string => Boolean(lbl));
+
+    const formattedUntil = f.untilTime ? formatStandardTime(f.untilTime) : undefined;
+    const formattedNext = f.nextActivity
+      ? normalizeEmbeddedTimes(f.nextActivity)
+      : undefined;
+    const formattedCurrent = f.currentActivity
+      ? normalizeEmbeddedTimes(f.currentActivity)
+      : undefined;
+
+    return {
+      id: f.id,
+      name: f.fullName || f.name,
+      username: f.username,
+      initials: f.initials || (f.name || 'U').slice(0, 2).toUpperCase(),
+      avatarUrl: f.avatarUrl || undefined,
+      status: f.status,
+      isPrivate: f.isPrivate,
+      hasSchedule: f.hasSchedule,
+      canViewSchedule: f.canViewSchedule,
+      hasMissingSchedule: f.hasMissingSchedule,
+      privacyNotice: f.privacyNotice || undefined,
+      untilTime: formattedUntil || undefined,
+      currentActivity: formattedCurrent || undefined,
+      nextActivity: formattedNext || undefined,
+      groups: friendGroupIds,
+      groupLabels: resolvedLabels,
+      freeSlots: Array.isArray(f.freeSlots) ? f.freeSlots : [],
+      schedule: mapFriendScheduleBlocks(f.schedule),
+    };
+  });
+
+  const bestWindow = reconcileBestWindow(
+    payload?.bestWindow ?? null,
+    friends,
+    userActivities
+  );
+
+  return {
+    friends,
+    bestWindow,
+    errorMessage: null,
+  };
+}
+
+/**
+ * [HS-07] Sends a persistent availability ping notification to a friend (`POST /api/notifications/ping`).
+ */
+export async function sendAvailabilityPing(
+  targetUserId: string,
+  message?: string
+): Promise<void> {
+  const token = authService.getAccessToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const response = await fetch(`${API_BASE_URL}/notifications/ping`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      targetUserId,
+      ...(message ? { message } : {}),
+    }),
+  });
+
+  let body: any = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok || !body?.success) {
+    throw new Error(
+      body?.error?.message ||
+        body?.message ||
+        `Unable to send ping (${response.status}).`
+    );
+  }
+}

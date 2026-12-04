@@ -3,6 +3,7 @@ import { AppError } from '../middleware/errorHandler';
 import {
   ListNotificationsQueryInput,
   NotificationIdParams,
+  SendPingInput,
 } from '../schemas/notifications.schema';
 import { NotificationService } from '../services/notifications.service';
 
@@ -101,6 +102,35 @@ export class NotificationController {
       success: true,
       message: `Successfully marked ${updatedCount} notifications as read.`,
       data: { updatedCount },
+    });
+  }
+
+  /**
+   * POST /api/notifications/ping
+   * Sends a persistent availability ping notification to a connected friend.
+   */
+  static async sendPing(
+    req: Request<Record<string, string>, unknown, SendPingInput>,
+    res: Response
+  ): Promise<void> {
+    const userId = req.auth?.userId;
+    const client = req.supabase;
+
+    if (!userId || !client) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+    }
+
+    const result = await NotificationService.sendAvailabilityPing(
+      client,
+      userId,
+      req.body.targetUserId,
+      req.body.message
+    );
+
+    res.status(201).json({
+      success: true,
+      message: 'Availability ping sent.',
+      data: result,
     });
   }
 }

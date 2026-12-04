@@ -57,7 +57,10 @@ export const FriendAvailabilityCard: React.FC<FriendAvailabilityCardProps> = ({
     }
 
     if (isFree) {
-      const until = formattedUntil ? `Free until ${formattedUntil}` : 'Currently free';
+      const isPast9Pm = new Date().getHours() >= 21;
+      const showUntil =
+        formattedUntil && !(isPast9Pm && formattedUntil === '9:00 PM' && !formattedNext);
+      const until = showUntil ? `Free until ${formattedUntil}` : 'Currently free';
       const next = formattedNext ? ` | Next: ${formattedNext}` : '';
       return `${until}${next}`;
     }
