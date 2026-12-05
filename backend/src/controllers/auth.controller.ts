@@ -4,6 +4,7 @@ import {
   ForgotPasswordInput,
   LoginInput,
   RefreshTokenInput,
+  ResetPasswordInput,
   SignupInput,
 } from '../schemas/auth.schema';
 import { AuthService } from '../services/auth.service';
@@ -65,7 +66,23 @@ export class AuthController {
     req: Request<Record<string, string>, unknown, ForgotPasswordInput>,
     res: Response
   ): Promise<void> {
-    const result = await AuthService.forgotPassword(req.body.identifier);
+    const result = await AuthService.forgotPassword(
+      req.body.identifier,
+      req.body.redirectTo
+    );
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  }
+
+  static async resetPassword(
+    req: Request<Record<string, string>, unknown, ResetPasswordInput>,
+    res: Response
+  ): Promise<void> {
+    const result = await AuthService.resetPassword(req.body);
 
     res.status(200).json({
       success: true,

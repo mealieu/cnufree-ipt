@@ -9,6 +9,7 @@ import {
 import { AppError } from '../middleware/errorHandler';
 import {
   LoginInput,
+  ResetPasswordInput,
   SignupInput,
 } from '../schemas/auth.schema';
 import {
@@ -446,8 +447,52 @@ export class AuthService {
     return { loggedOut: true };
   }
 
+  static resolveResetRedirectUrl(requestedRedirectTo?: string): string {
+    const defaultRedirect = `${env.CLIENT_BASE_URL.replace(/\/+$/, '')}/reset-password`;
+    const candidate = requestedRedirectTo?.trim();
+    if (!candidate) {
+      return defaultRedirect;
+    }
+
+    if (candidate === 'cnufree://reset-password') {
+      return candidate;
+    }
+
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return defaultRedirect;
+      }
+
+      const allowedOrigins = new Set<string>([
+        new URL(env.CLIENT_BASE_URL).origin,
+        ...env.corsOriginsList
+          .map((origin) => {
+            try {
+              return new URL(origin).origin;
+            } catch {
+              return '';
+            }
+          })
+          .filter(Boolean),
+      ]);
+
+      if (
+        allowedOrigins.has(parsed.origin) &&
+        (parsed.pathname === '/reset-password' || parsed.pathname === '/')
+      ) {
+        return `${parsed.origin}${parsed.pathname}`;
+      }
+    } catch {
+      // Fall back to default redirect URL
+    }
+
+    return defaultRedirect;
+  }
+
   static async forgotPassword(
     identifier: string,
+    redirectTo?: string,
     clients: AuthClients = defaultClients
   ): Promise<{ sent: boolean; message: string }> {
     const raw = identifier.trim();
@@ -464,10 +509,11 @@ export class AuthService {
     }
 
     if (targetEmail) {
+      const resolvedRedirectTo = this.resolveResetRedirectUrl(redirectTo);
       const { error } = await clients.anon.auth.resetPasswordForEmail(
         targetEmail,
         {
-          redirectTo: `${env.CLIENT_BASE_URL}/reset-password`,
+          redirectTo: resolvedRedirectTo,
         }
       );
 
@@ -480,6 +526,11 @@ export class AuthService {
             'Too many reset requests. Please wait a moment before trying again.'
           );
         }
+        if (env.NODE_ENV !== 'test') {
+          console.warn(
+            `[AuthService.forgotPassword] Password reset email warning: ${error.message}`
+          );
+        }
       }
     }
 
@@ -487,6 +538,79 @@ export class AuthService {
       sent: true,
       message:
         'If an account exists for that email or username, a password reset link has been sent.',
+    };
+  }
+
+  static async resetPassword(
+    input: ResetPasswordInput,
+    clients: AuthClients = defaultClients
+  ): Promise<{ reset: boolean; message: string }> {
+    let userId: string | null = null;
+    let recoveryAccessToken: string | undefined = input.accessToken?.trim();
+
+    if (recoveryAccessToken) {
+      const { data, error } = await clients.anon.auth.getUser(
+        recoveryAccessToken
+      );
+      if (error || !data?.user?.id) {
+        throw new AppError(
+          400,
+          'INVALID_RESET_TOKEN',
+          'Your password reset link is invalid or has expired. Please request a new one.'
+        );
+      }
+      userId = data.user.id;
+    } else if (input.tokenHash) {
+      const { data, error } = await clients.anon.auth.verifyOtp({
+        token_hash: input.tokenHash.trim(),
+        type: 'recovery',
+      });
+      if (error || !data?.user?.id) {
+        throw new AppError(
+          400,
+          'INVALID_RESET_TOKEN',
+          'Your password reset link is invalid or has expired. Please request a new one.'
+        );
+      }
+      userId = data.user.id;
+      recoveryAccessToken = data.session?.access_token;
+    }
+
+    if (!userId) {
+      throw new AppError(
+        400,
+        'INVALID_RESET_TOKEN',
+        'Your password reset link is invalid or has expired. Please request a new one.'
+      );
+    }
+
+    const { error: updateError } = await clients.admin.auth.admin.updateUserById(
+      userId,
+      {
+        password: input.password,
+      }
+    );
+
+    if (updateError) {
+      throw new AppError(
+        400,
+        'PASSWORD_RESET_FAILED',
+        updateError.message || 'Unable to update password. Please try again.'
+      );
+    }
+
+    if (recoveryAccessToken) {
+      try {
+        await clients.admin.auth.admin.signOut(recoveryAccessToken, 'local');
+      } catch {
+        // Non-fatal: password was already updated
+      }
+    }
+
+    return {
+      reset: true,
+      message:
+        'Your password has been reset successfully. You can now sign in with your new password.',
     };
   }
 

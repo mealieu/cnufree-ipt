@@ -7,6 +7,7 @@ import {
   forgotPasswordSchema,
   loginSchema,
   refreshTokenSchema,
+  resetPasswordSchema,
   signupSchema,
 } from '../schemas/auth.schema';
 import {
@@ -137,7 +138,7 @@ describe('[AUTH] Backend Authentication - Unit & Schema Tests', () => {
       );
     });
 
-    it('refreshTokenSchema and forgotPasswordSchema should validate inputs', () => {
+    it('refreshTokenSchema, forgotPasswordSchema, and resetPasswordSchema should validate inputs', () => {
       assert.equal(
         refreshTokenSchema.parse({ refreshToken: 'abc' }).refreshToken,
         'abc'
@@ -147,8 +148,44 @@ describe('[AUTH] Backend Authentication - Unit & Schema Tests', () => {
         'TEST@CNU.EDU.PH'
       );
       assert.equal(
-        forgotPasswordSchema.parse({ identifier: 'john_doe' }).identifier,
-        'john_doe'
+        forgotPasswordSchema.parse({
+          identifier: 'john_doe',
+          redirectTo: 'http://localhost:8081/reset-password',
+        }).redirectTo,
+        'http://localhost:8081/reset-password'
+      );
+
+      const parsedReset = resetPasswordSchema.parse({
+        accessToken: 'recovery-jwt',
+        password: 'NewPassword123!',
+        confirmPassword: 'NewPassword123!',
+      });
+      assert.equal(parsedReset.accessToken, 'recovery-jwt');
+
+      assert.throws(
+        () =>
+          resetPasswordSchema.parse({
+            password: 'NewPassword123!',
+            confirmPassword: 'NewPassword123!',
+          }),
+        /valid password reset token is required/
+      );
+      assert.throws(
+        () =>
+          resetPasswordSchema.parse({
+            accessToken: 'recovery-jwt',
+            password: 'short',
+          }),
+        /Password must be at least 8 characters/
+      );
+      assert.throws(
+        () =>
+          resetPasswordSchema.parse({
+            accessToken: 'recovery-jwt',
+            password: 'NewPassword123!',
+            confirmPassword: 'MismatchPassword123!',
+          }),
+        /Passwords do not match/
       );
     });
   });
@@ -516,6 +553,145 @@ describe('[AUTH] Backend Authentication - Unit & Schema Tests', () => {
           err.code === 'INVALID_CREDENTIALS'
       );
     });
+
+    it('forgotPassword should resolve username, validate redirectTo, and invoke resetPasswordForEmail', async () => {
+      let capturedEmail = '';
+      let capturedRedirectTo = '';
+
+      const mockClients: AuthClients = {
+        anon: {
+          auth: {
+            resetPasswordForEmail: async (
+              email: string,
+              options?: { redirectTo?: string }
+            ) => {
+              capturedEmail = email;
+              capturedRedirectTo = options?.redirectTo || '';
+              return { data: {}, error: null };
+            },
+          } as any,
+        },
+        admin: {
+          auth: { admin: {} as any },
+          from: () =>
+            ({
+              select: () => ({
+                ilike: () => ({
+                  maybeSingle: async () => ({
+                    data: { email: 'jane@example.com' },
+                    error: null,
+                  }),
+                }),
+              }),
+            }) as any,
+        },
+        createUserClient: () => ({}) as any,
+      };
+
+      const result = await AuthService.forgotPassword(
+        'jane_doe',
+        'cnufree://reset-password',
+        mockClients
+      );
+
+      assert.equal(result.sent, true);
+      assert.equal(capturedEmail, 'jane@example.com');
+      assert.equal(capturedRedirectTo, 'cnufree://reset-password');
+
+      // Disallowed external redirectTo should fall back to CLIENT_BASE_URL/reset-password
+      await AuthService.forgotPassword(
+        'jane@example.com',
+        'https://evil.example.com/reset-password',
+        mockClients
+      );
+      assert.equal(capturedRedirectTo.endsWith('/reset-password'), true);
+      assert.equal(capturedRedirectTo.includes('evil.example.com'), false);
+    });
+
+    it('resetPassword should verify accessToken or tokenHash and update password', async () => {
+      const updatedPasswords: Array<{ userId: string; password: string }> = [];
+      let signedOutToken = '';
+
+      const mockClients: AuthClients = {
+        anon: {
+          auth: {
+            getUser: async (token: string) =>
+              token === 'valid-recovery-jwt'
+                ? { data: { user: { id: 'user-123' } }, error: null }
+                : { data: { user: null }, error: { message: 'Token expired' } },
+            verifyOtp: async ({ token_hash }: { token_hash: string }) =>
+              token_hash === 'valid-token-hash'
+                ? {
+                    data: {
+                      user: { id: 'user-456' },
+                      session: { access_token: 'otp-session-token' },
+                    },
+                    error: null,
+                  }
+                : { data: { user: null, session: null }, error: { message: 'Invalid OTP' } },
+          } as any,
+        },
+        admin: {
+          auth: {
+            admin: {
+              updateUserById: async (userId: string, attrs: { password: string }) => {
+                updatedPasswords.push({ userId, password: attrs.password });
+                return { data: { user: { id: userId } }, error: null };
+              },
+              signOut: async (token: string) => {
+                signedOutToken = token;
+                return { error: null };
+              },
+            } as any,
+          },
+          from: (() => ({})) as any,
+        },
+        createUserClient: () => ({}) as any,
+      };
+
+      const byAccessToken = await AuthService.resetPassword(
+        {
+          accessToken: 'valid-recovery-jwt',
+          password: 'NewPassword123!',
+          confirmPassword: 'NewPassword123!',
+        },
+        mockClients
+      );
+      assert.equal(byAccessToken.reset, true);
+      assert.deepEqual(updatedPasswords[0], {
+        userId: 'user-123',
+        password: 'NewPassword123!',
+      });
+      assert.equal(signedOutToken, 'valid-recovery-jwt');
+
+      const byTokenHash = await AuthService.resetPassword(
+        {
+          tokenHash: 'valid-token-hash',
+          password: 'AnotherPassword123!',
+        },
+        mockClients
+      );
+      assert.equal(byTokenHash.reset, true);
+      assert.deepEqual(updatedPasswords[1], {
+        userId: 'user-456',
+        password: 'AnotherPassword123!',
+      });
+
+      await assert.rejects(
+        () =>
+          AuthService.resetPassword(
+            {
+              accessToken: 'expired-jwt',
+              password: 'NewPassword123!',
+            },
+            mockClients
+          ),
+        (err: unknown) =>
+          err instanceof AppError &&
+          err.statusCode === 400 &&
+          err.code === 'INVALID_RESET_TOKEN'
+      );
+    });
   });
 });
 
@@ -590,5 +766,29 @@ describe('[AUTH] HTTP Integration - Endpoint Validation & Protection Tests', () 
     const body = (await res.json()) as any;
     assert.equal(body.success, true);
     assert.equal(body.data.loggedOut, true);
+  });
+
+  it('POST /api/auth/forgot-password should reject invalid identifier with 400 VALIDATION_ERROR', async () => {
+    const res = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'bad@email' }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, 'VALIDATION_ERROR');
+  });
+
+  it('POST /api/auth/reset-password should reject missing token or weak password with 400 VALIDATION_ERROR', async () => {
+    const res = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: '123' }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, 'VALIDATION_ERROR');
   });
 });

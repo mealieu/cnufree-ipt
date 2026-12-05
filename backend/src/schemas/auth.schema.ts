@@ -90,6 +90,7 @@ export const forgotPasswordSchema = z
   .object({
     identifier: z.string().trim().optional(),
     email: z.string().trim().optional(),
+    redirectTo: z.string().trim().optional(),
   })
   .superRefine((data, ctx) => {
     const raw = (data.identifier ?? data.email ?? '').trim();
@@ -120,6 +121,39 @@ export const forgotPasswordSchema = z
   })
   .transform((data) => ({
     identifier: (data.identifier ?? data.email ?? '').trim(),
+    redirectTo: data.redirectTo?.trim() || undefined,
   }));
 
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z
+  .object({
+    accessToken: z.string().trim().min(1).optional(),
+    tokenHash: z.string().trim().min(1).optional(),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters.')
+      .max(128, 'Password cannot exceed 128 characters.'),
+    confirmPassword: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.accessToken && !data.tokenHash) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['accessToken'],
+        message: 'A valid password reset token is required.',
+      });
+    }
+    if (
+      data.confirmPassword !== undefined &&
+      data.password !== data.confirmPassword
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Passwords do not match.',
+      });
+    }
+  });
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, ActivityIndicator, Platform } from 'react-native';
+import { View, ActivityIndicator, Linking, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
   useFonts,
@@ -10,10 +10,16 @@ import {
 } from '@expo-google-fonts/dm-sans';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
-import { AuthScreen } from './src/screens/AuthScreen';
+import { AuthScreen, AuthScreenMode } from './src/screens/AuthScreen';
 import { PublicProfileScreen } from './src/screens/PublicProfileScreen';
+import { ResetPasswordScreen } from './src/screens/ResetPasswordScreen';
 import { COLORS } from './src/constants/colors';
 import { authService } from './src/services/authService';
+import {
+  clearRecoveryUrlFromBrowser,
+  parsePasswordRecoveryUrl,
+  PasswordRecoveryLinkParams,
+} from './src/utils/passwordRecoveryUrl';
 
 interface PublicWebRoute {
   mode: 'profile' | 'shared';
@@ -52,6 +58,15 @@ export default function App() {
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<AuthScreenMode>('login');
+  const [authInfoMessage, setAuthInfoMessage] = useState<string | null>(null);
+  const [recoveryParams, setRecoveryParams] =
+    useState<PasswordRecoveryLinkParams | null>(() => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        return parsePasswordRecoveryUrl(window.location.href);
+      }
+      return null;
+    });
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [publicRoute, setPublicRoute] = useState<PublicWebRoute | null>(() =>
     parsePublicWebRoute()
@@ -80,6 +95,50 @@ export default function App() {
     }
     setPublicRoute(null);
   };
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const handlePossibleRecoveryUrl = (url: string | null | undefined) => {
+      const parsed = parsePasswordRecoveryUrl(url);
+      if (parsed && isMounted) {
+        setRecoveryParams(parsed);
+        clearRecoveryUrlFromBrowser();
+      }
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (parsePasswordRecoveryUrl(window.location.href)) {
+        clearRecoveryUrlFromBrowser();
+      }
+      const onBrowserLocationChange = () => {
+        handlePossibleRecoveryUrl(window.location.href);
+      };
+      window.addEventListener('hashchange', onBrowserLocationChange);
+      window.addEventListener('popstate', onBrowserLocationChange);
+
+      return () => {
+        isMounted = false;
+        window.removeEventListener('hashchange', onBrowserLocationChange);
+        window.removeEventListener('popstate', onBrowserLocationChange);
+      };
+    }
+
+    Linking.getInitialURL()
+      .then((initialUrl) => {
+        handlePossibleRecoveryUrl(initialUrl);
+      })
+      .catch(() => undefined);
+
+    const urlSubscription = Linking.addEventListener('url', ({ url }) => {
+      handlePossibleRecoveryUrl(url);
+    });
+
+    return () => {
+      isMounted = false;
+      urlSubscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -131,12 +190,50 @@ export default function App() {
     );
   }
 
+  if (recoveryParams) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <ResetPasswordScreen
+          recoveryParams={recoveryParams}
+          onResetSuccess={(message) => {
+            setRecoveryParams(null);
+            authService.setSessionActive(false);
+            setIsAuthenticated(false);
+            setAuthInitialMode('login');
+            setAuthInfoMessage(message);
+            setShowAuthScreen(true);
+          }}
+          onRequestNewLink={() => {
+            setRecoveryParams(null);
+            setIsAuthenticated(false);
+            setAuthInitialMode('forgot');
+            setAuthInfoMessage(null);
+            setShowAuthScreen(true);
+          }}
+          onBackToSignIn={() => {
+            setRecoveryParams(null);
+            setAuthInitialMode('login');
+            setAuthInfoMessage(null);
+            setShowAuthScreen(true);
+          }}
+        />
+      </>
+    );
+  }
+
   if (!isAuthenticated) {
     if (!showAuthScreen) {
       return (
         <>
           <StatusBar style="dark" />
-          <WelcomeScreen onGetStarted={() => setShowAuthScreen(true)} />
+          <WelcomeScreen
+            onGetStarted={() => {
+              setAuthInitialMode('login');
+              setAuthInfoMessage(null);
+              setShowAuthScreen(true);
+            }}
+          />
         </>
       );
     }
@@ -145,8 +242,16 @@ export default function App() {
       <>
         <StatusBar style="dark" />
         <AuthScreen
-          onBack={() => setShowAuthScreen(false)}
+          initialMode={authInitialMode}
+          initialInfoMessage={authInfoMessage}
+          onBack={() => {
+            setAuthInitialMode('login');
+            setAuthInfoMessage(null);
+            setShowAuthScreen(false);
+          }}
           onLoginSuccess={() => {
+            setAuthInitialMode('login');
+            setAuthInfoMessage(null);
             setIsAuthenticated(true);
             setShowAuthScreen(false);
           }}

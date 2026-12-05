@@ -37,6 +37,20 @@ export interface ForgotPasswordResult {
   error?: string;
 }
 
+export interface ResetPasswordPayload {
+  accessToken?: string;
+  tokenHash?: string;
+  password: string;
+  confirmPassword: string;
+}
+
+export interface ResetPasswordResult {
+  success: boolean;
+  message: string;
+  error?: string;
+  fieldErrors?: Record<string, string>;
+}
+
 export interface SignOutResult {
   success: boolean;
   backendConfigured: boolean;
@@ -51,7 +65,11 @@ export interface AuthService {
   isBackendConfigured: () => boolean;
   signIn: (identifier: string, password: string) => Promise<AuthResult>;
   signUp: (payload: SignUpPayload) => Promise<AuthResult>;
-  forgotPassword: (identifier: string) => Promise<ForgotPasswordResult>;
+  forgotPassword: (
+    identifier: string,
+    redirectTo?: string
+  ) => Promise<ForgotPasswordResult>;
+  resetPassword: (payload: ResetPasswordPayload) => Promise<ResetPasswordResult>;
   restoreSession: () => Promise<boolean>;
   signOut: () => Promise<SignOutResult>;
   setSessionActive: (active: boolean) => void;
@@ -363,7 +381,10 @@ class AuthServiceImpl implements AuthService {
     }
   }
 
-  async forgotPassword(identifier: string): Promise<ForgotPasswordResult> {
+  async forgotPassword(
+    identifier: string,
+    redirectTo?: string
+  ): Promise<ForgotPasswordResult> {
     try {
       const response = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
         method: 'POST',
@@ -372,6 +393,7 @@ class AuthServiceImpl implements AuthService {
         },
         body: JSON.stringify({
           identifier: identifier.trim(),
+          ...(redirectTo ? { redirectTo } : {}),
         }),
       });
 
@@ -394,6 +416,55 @@ class AuthServiceImpl implements AuthService {
         message:
           body.message ||
           'If an account exists for that email or username, a password reset link has been sent.',
+      };
+    } catch {
+      const message = `Cannot connect to backend server at ${API_BASE_URL}.`;
+      return {
+        success: false,
+        message,
+        error: message,
+      };
+    }
+  }
+
+  async resetPassword(
+    payload: ResetPasswordPayload
+  ): Promise<ResetPasswordResult> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...(payload.accessToken ? { accessToken: payload.accessToken } : {}),
+          ...(payload.tokenHash ? { tokenHash: payload.tokenHash } : {}),
+          password: payload.password,
+          confirmPassword: payload.confirmPassword,
+        }),
+      });
+
+      const body = (await response.json()) as BackendAuthResponse;
+
+      if (!response.ok || !body.success) {
+        const fieldErrors = extractFieldErrors(body.error?.details);
+        const message =
+          body.error?.message ||
+          body.message ||
+          'Unable to reset your password. Please request a new reset link.';
+        return {
+          success: false,
+          message,
+          error: message,
+          fieldErrors,
+        };
+      }
+
+      return {
+        success: true,
+        message:
+          body.message ||
+          'Your password has been reset successfully. You can now sign in with your new password.',
       };
     } catch {
       const message = `Cannot connect to backend server at ${API_BASE_URL}.`;

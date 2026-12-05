@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -14,11 +14,18 @@ import {
 import { AuthToggle } from '../components/auth/AuthToggle';
 import { AuthInput } from '../components/auth/AuthInput';
 import { authService } from '../services/authService';
+import { buildResetRedirectUrl } from '../utils/passwordRecoveryUrl';
+
+export type AuthScreenMode = 'login' | 'signup' | 'forgot';
 
 export interface AuthScreenProps {
   onLoginSuccess?: () => void;
   onBack?: () => void;
+  initialMode?: AuthScreenMode;
+  initialInfoMessage?: string | null;
 }
+
+const RESEND_COOLDOWN_SECONDS = 30;
 
 interface FormFieldErrors {
   identifier?: string;
@@ -35,9 +42,14 @@ const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,30}$/;
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onLoginSuccess,
   onBack,
+  initialMode = 'login',
+  initialInfoMessage = null,
 }) => {
-  const [isLogin, setIsLogin] = useState(true);
+  const [mode, setMode] = useState<AuthScreenMode>(initialMode);
+  const isLogin = mode === 'login';
+  const isForgotPassword = mode === 'forgot';
   const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [resetIdentifier, setResetIdentifier] = useState('');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -46,9 +58,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSendingReset, setIsSendingReset] = useState(false);
+  const [resetEmailSent, setResetEmailSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [fieldErrors, setFieldErrors] = useState<FormFieldErrors>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(
+    initialInfoMessage
+  );
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (initialInfoMessage) {
+      setInfoMessage(initialInfoMessage);
+    }
+  }, [initialInfoMessage]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const clearFieldError = (field: keyof FormFieldErrors) => {
     if (fieldErrors[field]) {
@@ -57,7 +95,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (errorMessage) {
       setErrorMessage(null);
     }
-    if (infoMessage) {
+    if (infoMessage && !resetEmailSent) {
       setInfoMessage(null);
     }
   };
@@ -66,12 +104,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (isSubmitting || isSendingReset) {
       return;
     }
-    setIsLogin(nextIsLogin);
+    setMode(nextIsLogin ? 'login' : 'signup');
     setFieldErrors({});
     setErrorMessage(null);
     setInfoMessage(null);
+    setResetEmailSent(false);
     setPassword('');
     setConfirmPassword('');
+  };
+
+  const handleOpenForgotPassword = () => {
+    if (isSubmitting || isSendingReset) {
+      return;
+    }
+    setResetIdentifier(loginIdentifier.trim());
+    setMode('forgot');
+    setFieldErrors({});
+    setErrorMessage(null);
+    setInfoMessage(null);
+    setResetEmailSent(false);
+  };
+
+  const handleReturnToLogin = () => {
+    if (isSubmitting || isSendingReset) {
+      return;
+    }
+    if (resetIdentifier.trim() && !loginIdentifier.trim()) {
+      setLoginIdentifier(resetIdentifier.trim());
+    }
+    setMode('login');
+    setFieldErrors({});
+    setErrorMessage(null);
+    setInfoMessage(null);
+    setResetEmailSent(false);
   };
 
   const validateForm = (): boolean => {
@@ -182,34 +247,47 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleForgotPassword = async () => {
-    if (isSubmitting || isSendingReset) {
+  const handleForgotPasswordSubmit = async () => {
+    if (isSubmitting || isSendingReset || resendCooldown > 0) {
       return;
     }
 
     setErrorMessage(null);
     setInfoMessage(null);
 
-    const trimmedIdentifier = loginIdentifier.trim();
+    const trimmedIdentifier = resetIdentifier.trim();
     const isValidEmail =
       trimmedIdentifier.includes('@') && EMAIL_REGEX.test(trimmedIdentifier);
     const isValidUsername =
       !trimmedIdentifier.includes('@') && USERNAME_REGEX.test(trimmedIdentifier);
 
-    if (!trimmedIdentifier || (!isValidEmail && !isValidUsername)) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        identifier:
-          'Enter your email address or username above to reset your password.',
-      }));
+    if (!trimmedIdentifier) {
+      setFieldErrors({
+        identifier: 'Please enter your email address or username.',
+      });
       return;
     }
 
+    if (!isValidEmail && !isValidUsername) {
+      setFieldErrors({
+        identifier: trimmedIdentifier.includes('@')
+          ? 'Please enter a valid email address.'
+          : 'Username must be 3–30 characters (letters, numbers, underscores).',
+      });
+      return;
+    }
+
+    setFieldErrors({});
     setIsSendingReset(true);
     try {
-      const result = await authService.forgotPassword(trimmedIdentifier);
+      const result = await authService.forgotPassword(
+        trimmedIdentifier,
+        buildResetRedirectUrl()
+      );
       if (result.success) {
+        setResetEmailSent(true);
         setInfoMessage(result.message);
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
       } else {
         setErrorMessage(result.error || result.message);
       }
@@ -233,34 +311,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         >
           {/* Top Bar with Back Button & Logo */}
           <View style={styles.topBar}>
-            {onBack && (
+            {isForgotPassword ? (
               <TouchableOpacity
                 style={styles.backButton}
-                onPress={onBack}
+                onPress={handleReturnToLogin}
                 disabled={isBusy}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Back to landing page"
+                accessibilityLabel="Back to sign in"
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
-                <Text style={styles.backButtonText}>‹ Back</Text>
+                <Text style={styles.backButtonText}>‹ Sign in</Text>
               </TouchableOpacity>
+            ) : (
+              onBack && (
+                <TouchableOpacity
+                  style={styles.backButton}
+                  onPress={onBack}
+                  disabled={isBusy}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to landing page"
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Text style={styles.backButtonText}>‹ Back</Text>
+                </TouchableOpacity>
+              )
             )}
             <Text style={styles.logoText}>CNUFREE</Text>
           </View>
 
           {/* Header */}
           <Text style={styles.heading}>
-            {isLogin ? 'Welcome back' : 'Create Account'}
+            {isForgotPassword
+              ? 'Forgot Password'
+              : isLogin
+                ? 'Welcome back'
+                : 'Create Account'}
           </Text>
           <Text style={styles.subtitle}>
-            {isLogin
-              ? 'Sign in with your email or username.'
-              : 'Join CNU Free and sync schedules with friends.'}
+            {isForgotPassword
+              ? "Enter your email address or username and we'll send you a reset link."
+              : isLogin
+                ? 'Sign in with your email or username.'
+                : 'Join CNU Free and sync schedules with friends.'}
           </Text>
 
-          {/* Custom Toggle */}
-          <AuthToggle isLogin={isLogin} onToggle={handleModeToggle} />
+          {/* Custom Toggle (hidden in Forgot Password flow) */}
+          {!isForgotPassword && (
+            <AuthToggle isLogin={isLogin} onToggle={handleModeToggle} />
+          )}
 
           {/* Feedback Banners */}
           {!!errorMessage && (
@@ -271,160 +371,226 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {!!infoMessage && (
             <View style={styles.infoBanner} accessibilityLiveRegion="polite">
               <Text style={styles.infoBannerText}>{infoMessage}</Text>
+              {isForgotPassword && resetEmailSent && (
+                <Text style={styles.infoBannerHint}>
+                  Check your inbox and spam folder, then open the reset link to choose a new password.
+                </Text>
+              )}
             </View>
           )}
 
-          {/* Dynamic Form Fields */}
-          <View style={styles.formContainer}>
-            {isLogin ? (
-              <AuthInput
-                label="Email or Username"
-                placeholder="Name@gmail.com or username"
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="username"
-                value={loginIdentifier}
-                onChangeText={(text) => {
-                  setLoginIdentifier(text);
-                  clearFieldError('identifier');
-                }}
-                editable={!isBusy}
-                error={fieldErrors.identifier}
-              />
-            ) : (
-              <>
+          {isForgotPassword ? (
+            <>
+              <View style={styles.formContainer}>
                 <AuthInput
-                  label="Full Name"
-                  placeholder="E.g John Doe"
-                  autoCapitalize="words"
-                  autoComplete="name"
-                  value={fullName}
-                  onChangeText={(text) => {
-                    setFullName(text);
-                    clearFieldError('fullName');
-                  }}
-                  editable={!isBusy}
-                  error={fieldErrors.fullName}
-                />
-
-                <AuthInput
-                  label="Username"
-                  placeholder="E.g john_doe"
+                  label="Email or Username"
+                  placeholder="Name@gmail.com or username"
                   autoCapitalize="none"
                   autoCorrect={false}
                   autoComplete="username"
-                  value={username}
+                  value={resetIdentifier}
                   onChangeText={(text) => {
-                    setUsername(text);
-                    clearFieldError('username');
+                    setResetIdentifier(text);
+                    clearFieldError('identifier');
                   }}
                   editable={!isBusy}
-                  error={fieldErrors.username}
+                  error={fieldErrors.identifier}
+                  onSubmitEditing={handleForgotPasswordSubmit}
                 />
+              </View>
+
+              <View style={styles.submitContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.submitButton,
+                    styles.forgotSubmitButton,
+                    (isBusy || resendCooldown > 0) && styles.submitButtonDisabled,
+                  ]}
+                  activeOpacity={0.8}
+                  onPress={handleForgotPasswordSubmit}
+                  disabled={isBusy || resendCooldown > 0}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send reset link"
+                >
+                  {isSendingReset ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.submitButtonText}>
+                      {resendCooldown > 0
+                        ? `Resend link (${resendCooldown}s)`
+                        : resetEmailSent
+                          ? 'Resend Reset Link'
+                          : 'Send Reset Link'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+
+                <View style={styles.bottomLinkContainer}>
+                  <Text style={styles.bottomText}>Remembered your password? </Text>
+                  <TouchableOpacity
+                    onPress={handleReturnToLogin}
+                    disabled={isBusy}
+                  >
+                    <Text style={styles.bottomLinkText}>Sign in</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </>
+          ) : (
+            <>
+              {/* Dynamic Form Fields */}
+              <View style={styles.formContainer}>
+                {isLogin ? (
+                  <AuthInput
+                    label="Email or Username"
+                    placeholder="Name@gmail.com or username"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="username"
+                    value={loginIdentifier}
+                    onChangeText={(text) => {
+                      setLoginIdentifier(text);
+                      clearFieldError('identifier');
+                    }}
+                    editable={!isBusy}
+                    error={fieldErrors.identifier}
+                  />
+                ) : (
+                  <>
+                    <AuthInput
+                      label="Full Name"
+                      placeholder="E.g John Doe"
+                      autoCapitalize="words"
+                      autoComplete="name"
+                      value={fullName}
+                      onChangeText={(text) => {
+                        setFullName(text);
+                        clearFieldError('fullName');
+                      }}
+                      editable={!isBusy}
+                      error={fieldErrors.fullName}
+                    />
+
+                    <AuthInput
+                      label="Username"
+                      placeholder="E.g john_doe"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="username"
+                      value={username}
+                      onChangeText={(text) => {
+                        setUsername(text);
+                        clearFieldError('username');
+                      }}
+                      editable={!isBusy}
+                      error={fieldErrors.username}
+                    />
+
+                    <AuthInput
+                      label="Email Address"
+                      placeholder="Name@gmail.com"
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="email"
+                      value={email}
+                      onChangeText={(text) => {
+                        setEmail(text);
+                        clearFieldError('email');
+                      }}
+                      editable={!isBusy}
+                      error={fieldErrors.email}
+                    />
+                  </>
+                )}
 
                 <AuthInput
-                  label="Email Address"
-                  placeholder="Name@gmail.com"
-                  keyboardType="email-address"
+                  label="Password"
+                  placeholder="Min. 8 characters"
+                  enablePasswordToggle
                   autoCapitalize="none"
                   autoCorrect={false}
-                  autoComplete="email"
-                  value={email}
+                  value={password}
                   onChangeText={(text) => {
-                    setEmail(text);
-                    clearFieldError('email');
+                    setPassword(text);
+                    clearFieldError('password');
                   }}
                   editable={!isBusy}
-                  error={fieldErrors.email}
+                  error={fieldErrors.password}
+                  onSubmitEditing={isLogin ? handleSubmit : undefined}
                 />
-              </>
-            )}
 
-            <AuthInput
-              label="Password"
-              placeholder="Min. 8 characters"
-              enablePasswordToggle
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                clearFieldError('password');
-              }}
-              editable={!isBusy}
-              error={fieldErrors.password}
-              onSubmitEditing={isLogin ? handleSubmit : undefined}
-            />
+                {!isLogin && (
+                  <AuthInput
+                    label="Confirm password"
+                    placeholder="Re-enter password"
+                    enablePasswordToggle
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={confirmPassword}
+                    onChangeText={(text) => {
+                      setConfirmPassword(text);
+                      clearFieldError('confirmPassword');
+                    }}
+                    editable={!isBusy}
+                    error={fieldErrors.confirmPassword}
+                    onSubmitEditing={handleSubmit}
+                  />
+                )}
+              </View>
 
-            {!isLogin && (
-              <AuthInput
-                label="Confirm password"
-                placeholder="Re-enter password"
-                enablePasswordToggle
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={confirmPassword}
-                onChangeText={(text) => {
-                  setConfirmPassword(text);
-                  clearFieldError('confirmPassword');
-                }}
-                editable={!isBusy}
-                error={fieldErrors.confirmPassword}
-                onSubmitEditing={handleSubmit}
-              />
-            )}
-          </View>
-
-          {/* Auxiliary Links */}
-          {isLogin ? (
-            <TouchableOpacity
-              style={styles.forgotPasswordContainer}
-              onPress={handleForgotPassword}
-              disabled={isBusy}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.forgotPasswordText}>
-                {isSendingReset ? 'Sending reset link...' : 'Forgot password?'}
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.createAccountSpacer} />
-          )}
-
-          {/* Submit Button */}
-          <View style={styles.submitContainer}>
-            <TouchableOpacity
-              style={[styles.submitButton, isBusy && styles.submitButtonDisabled]}
-              activeOpacity={0.8}
-              onPress={handleSubmit}
-              disabled={isBusy}
-              accessibilityRole="button"
-              accessibilityLabel={isLogin ? 'Login' : 'Create account'}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+              {/* Auxiliary Links */}
+              {isLogin ? (
+                <TouchableOpacity
+                  style={styles.forgotPasswordContainer}
+                  onPress={handleOpenForgotPassword}
+                  disabled={isBusy}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Forgot password"
+                >
+                  <Text style={styles.forgotPasswordText}>Forgot password?</Text>
+                </TouchableOpacity>
               ) : (
-                <Text style={styles.submitButtonText}>
-                  {isLogin ? 'Login' : 'Create account'}
-                </Text>
+                <View style={styles.createAccountSpacer} />
               )}
-            </TouchableOpacity>
 
-            {/* Bottom Switch Link */}
-            <View style={styles.bottomLinkContainer}>
-              <Text style={styles.bottomText}>
-                {isLogin ? "Don't have an account? " : 'Already have an account? '}
-              </Text>
-              <TouchableOpacity
-                onPress={() => handleModeToggle(!isLogin)}
-                disabled={isBusy}
-              >
-                <Text style={styles.bottomLinkText}>
-                  {isLogin ? 'Create an account' : 'Sign in'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+              {/* Submit Button */}
+              <View style={styles.submitContainer}>
+                <TouchableOpacity
+                  style={[styles.submitButton, isBusy && styles.submitButtonDisabled]}
+                  activeOpacity={0.8}
+                  onPress={handleSubmit}
+                  disabled={isBusy}
+                  accessibilityRole="button"
+                  accessibilityLabel={isLogin ? 'Login' : 'Create account'}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.submitButtonText}>
+                      {isLogin ? 'Login' : 'Create account'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+
+                {/* Bottom Switch Link */}
+                <View style={styles.bottomLinkContainer}>
+                  <Text style={styles.bottomText}>
+                    {isLogin ? "Don't have an account? " : 'Already have an account? '}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => handleModeToggle(!isLogin)}
+                    disabled={isBusy}
+                  >
+                    <Text style={styles.bottomLinkText}>
+                      {isLogin ? 'Create an account' : 'Sign in'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -514,6 +680,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#137937',
   },
+  infoBannerHint: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 12,
+    color: '#1B5E37',
+    marginTop: 4,
+    lineHeight: 18,
+  },
   formContainer: {
     width: '100%',
     marginTop: 16,
@@ -544,6 +717,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
+  },
+  forgotSubmitButton: {
+    width: 230,
+    marginTop: 12,
   },
   submitButtonDisabled: {
     opacity: 0.75,

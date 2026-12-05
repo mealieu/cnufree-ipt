@@ -7,6 +7,7 @@ import {
   forgotPasswordSchema,
   loginSchema,
   refreshTokenSchema,
+  resetPasswordSchema,
   signupSchema,
 } from '../schemas/auth.schema';
 
@@ -40,6 +41,12 @@ authRouter.post(
   '/forgot-password',
   validate({ body: forgotPasswordSchema }),
   asyncHandler(AuthController.forgotPassword)
+);
+
+authRouter.post(
+  '/reset-password',
+  validate({ body: resetPasswordSchema }),
+  asyncHandler(AuthController.resetPassword)
 );
 
 authRouter.get(
