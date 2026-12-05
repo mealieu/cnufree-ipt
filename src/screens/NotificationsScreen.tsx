@@ -757,18 +757,20 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                   </View>
                 )}
 
-                {/* EARLIER Section Header (Matches UI-49 to 53 bottom section label) */}
-                <View style={styles.earlierSection}>
-                  <Text style={styles.timeGroupHeader}>EARLIER</Text>
-                  {groupedNotifications.EARLIER.map((item) => (
-                    <NotificationCard
-                      key={item.id}
-                      notification={item}
-                      onPress={handlePressNotification}
-                      onToggleRead={handleToggleRead}
-                    />
-                  ))}
-                </View>
+                {/* EARLIER Section */}
+                {groupedNotifications.EARLIER.length > 0 && (
+                  <View style={styles.earlierSection}>
+                    <Text style={styles.timeGroupHeader}>EARLIER</Text>
+                    {groupedNotifications.EARLIER.map((item) => (
+                      <NotificationCard
+                        key={item.id}
+                        notification={item}
+                        onPress={handlePressNotification}
+                        onToggleRead={handleToggleRead}
+                      />
+                    ))}
+                  </View>
+                )}
               </View>
             )}
           </View>
