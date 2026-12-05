@@ -32,8 +32,10 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   onBack,
   onNavigateTab,
   initialQuery = '',
+  sentRequests,
   sentCount,
   onAddFriend,
+  onCancelSentRequest,
   onViewSentRequests,
   initialPendingUser,
 }) => {
@@ -49,6 +51,9 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   // Set of user IDs with pending sent friend request status
   const [pendingUserIds, setPendingUserIds] = useState<Set<string>>(new Set());
 
+  // Map receiver user ID -> pending request ID so tapping Pending can cancel via DELETE /api/friends/requests/:id
+  const sentRequestIdByUserIdRef = useRef<Map<string, string>>(new Map());
+
   // Target user for the submission feedback banner (UI - 16)
   const [feedbackUser, setFeedbackUser] = useState<DiscoverableUser | null>(
     initialPendingUser || null
@@ -56,7 +61,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
 
   // Dynamic count of sent requests for the bottom action button
   const [sentRequestsCount, setSentRequestsCount] = useState<number>(
-    sentCount ?? 0
+    sentRequests?.length ?? sentCount ?? 0
   );
 
   // Transient status alert message
@@ -67,21 +72,37 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (typeof sentCount === 'number') {
+    if (sentRequests) {
+      const nextMap = new Map<string, string>();
+      for (const req of sentRequests) {
+        if (req.receiverId) {
+          nextMap.set(req.receiverId, req.id);
+        }
+      }
+      sentRequestIdByUserIdRef.current = nextMap;
+      setSentRequestsCount(sentRequests.length);
+    } else if (typeof sentCount === 'number') {
       setSentRequestsCount(sentCount);
     }
-  }, [sentCount]);
+  }, [sentRequests, sentCount]);
 
-  // Fetch initial sent requests count if parent did not pass sentCount
+  // Fetch initial sent requests map & count if parent did not pass sentRequests
   useEffect(() => {
     isMountedRef.current = true;
     const countController = new AbortController();
 
-    if (typeof sentCount !== 'number') {
+    if (!sentRequests) {
       friendsService
         .listFriendRequests('sent', 'pending', countController.signal)
         .then((sent) => {
           if (isMountedRef.current && !countController.signal.aborted) {
+            const nextMap = new Map<string, string>();
+            for (const req of sent) {
+              if (req.receiverId) {
+                nextMap.set(req.receiverId, req.id);
+              }
+            }
+            sentRequestIdByUserIdRef.current = nextMap;
             setSentRequestsCount(sent.length);
           }
         })
@@ -98,7 +119,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [sentCount]);
+  }, [sentRequests]);
 
   const executeSearch = useCallback(async (queryText: string) => {
     searchAbortRef.current?.abort();
@@ -165,6 +186,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
         const createdRequest = await friendsService.sendFriendRequest(user.id);
         if (!isMountedRef.current) return;
 
+        sentRequestIdByUserIdRef.current.set(user.id, createdRequest.id);
         setPendingUserIds((prev) => {
           const next = new Set(prev);
           next.add(user.id);
@@ -192,12 +214,69 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
     [onAddFriend, submittingUserId]
   );
 
-  // Handler when clicking an already Pending button
-  const handlePressPending = useCallback((user: DiscoverableUser) => {
-    setStatusMessage(
-      `Pending request sent to ${user.name}. Waiting for their response.`
-    );
-  }, []);
+  // Handler when clicking a Pending button: cancels the outgoing request via DELETE /api/friends/requests/:id
+  const handlePressPending = useCallback(
+    async (user: DiscoverableUser) => {
+      if (submittingUserId) return;
+
+      setSubmittingUserId(user.id);
+      setErrorMessage(null);
+      setStatusMessage(null);
+
+      try {
+        let requestId = sentRequestIdByUserIdRef.current.get(user.id);
+        if (!requestId) {
+          const latestSent = await friendsService.listFriendRequests(
+            'sent',
+            'pending'
+          );
+          if (!isMountedRef.current) return;
+          for (const req of latestSent) {
+            if (req.receiverId) {
+              sentRequestIdByUserIdRef.current.set(req.receiverId, req.id);
+            }
+          }
+          requestId = sentRequestIdByUserIdRef.current.get(user.id);
+        }
+
+        if (!requestId) {
+          setStatusMessage(
+            `Pending request sent to ${user.name}. Open Sent Requests to manage it.`
+          );
+          return;
+        }
+
+        await friendsService.cancelFriendRequest(requestId);
+        if (!isMountedRef.current) return;
+
+        sentRequestIdByUserIdRef.current.delete(user.id);
+        setPendingUserIds((prev) => {
+          const next = new Set(prev);
+          next.delete(user.id);
+          return next;
+        });
+        setMatchingUsers((prev) =>
+          prev.map((u) =>
+            u.id === user.id ? { ...u, connectionStatus: 'none' } : u
+          )
+        );
+        setFeedbackUser((prev) => (prev?.id === user.id ? null : prev));
+        setSentRequestsCount((prev) => Math.max(0, prev - 1));
+        setStatusMessage(`Cancelled friend request to ${user.name}.`);
+        await Promise.resolve(onCancelSentRequest?.(requestId, user.id));
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        setErrorMessage(
+          err?.message || `Failed to cancel friend request to ${user.name}.`
+        );
+      } finally {
+        if (isMountedRef.current) {
+          setSubmittingUserId(null);
+        }
+      }
+    },
+    [onCancelSentRequest, submittingUserId]
+  );
 
   // Handler for clearing search query
   const handleClearSearch = useCallback(() => {
@@ -430,11 +509,16 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                       <TouchableOpacity
                         style={styles.pendingButton}
                         onPress={() => handlePressPending(user)}
+                        disabled={Boolean(submittingUserId)}
                         activeOpacity={0.8}
                         accessibilityRole="button"
-                        accessibilityLabel={`Friend request pending for ${user.name}`}
+                        accessibilityLabel={`Cancel pending friend request to ${user.name}`}
                       >
-                        <Text style={styles.pendingButtonText}>Pending</Text>
+                        {isSubmittingThisUser ? (
+                          <ActivityIndicator size="small" color="#FAF8EF" />
+                        ) : (
+                          <Text style={styles.pendingButtonText}>Pending</Text>
+                        )}
                       </TouchableOpacity>
                     ) : (
                       <TouchableOpacity

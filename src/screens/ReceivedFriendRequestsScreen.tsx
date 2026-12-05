@@ -66,10 +66,12 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   requests,
   sentRequests,
   sentCount,
+  initialTab = 'received',
   onBack,
   onNavigateTab,
   onAcceptRequest,
   onDeclineRequest,
+  onCancelSentRequest,
   onSwitchToSent,
   onViewFriendSchedule,
   onRefreshRequests,
@@ -83,9 +85,12 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   );
   const [isLoading, setIsLoading] = useState<boolean>(requests === undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [cancellingRequestId, setCancellingRequestId] = useState<string | null>(null);
 
   // Segmented Tab ('received' vs 'sent')
-  const [activeSegmentTab, setActiveSegmentTab] = useState<'received' | 'sent'>('received');
+  const [activeSegmentTab, setActiveSegmentTab] = useState<'received' | 'sent'>(
+    initialTab
+  );
 
   // Selected requester for detail bottom sheet
   const [selectedRequester, setSelectedRequester] = useState<FriendRequestItem | null>(null);
@@ -124,6 +129,10 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
       setIsLoading(false);
     }
   }, [requests]);
+
+  useEffect(() => {
+    setActiveSegmentTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (sentRequests !== undefined) {
@@ -306,7 +315,42 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
     });
   }, []);
 
-  // 5. Sent Tab Handler
+  // 5. Cancel Outgoing Sent Request Handler (DELETE /api/friends/requests/:id)
+  const handleCancelSent = useCallback(
+    async (sentRequest: FriendRequestItem) => {
+      if (cancellingRequestId) return;
+
+      setCancellingRequestId(sentRequest.id);
+      setLoadError(null);
+
+      try {
+        await friendsService.cancelFriendRequest(sentRequest.id);
+        if (!isMountedRef.current) return;
+
+        setSentRequestsList((prev) =>
+          prev.filter((item) => item.id !== sentRequest.id)
+        );
+        setSubmissionFeedback({
+          message: `Cancelled friend request to ${sentRequest.name}.`,
+          type: 'info',
+        });
+        await Promise.resolve(onCancelSentRequest?.(sentRequest.id));
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        setLoadError(
+          err?.message ||
+            `Failed to cancel friend request to ${sentRequest.name}.`
+        );
+      } finally {
+        if (isMountedRef.current) {
+          setCancellingRequestId(null);
+        }
+      }
+    },
+    [cancellingRequestId, onCancelSentRequest]
+  );
+
+  // 6. Sent Tab Handler
   const handlePressSentTab = useCallback(() => {
     if (onSwitchToSent) {
       onSwitchToSent();
@@ -599,23 +643,40 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
                   You have no pending outgoing friend requests.
                 </Text>
               ) : (
-                sentRequestsList.map((sent) => (
-                  <View key={sent.id} style={styles.sentItemCard}>
-                    <View style={styles.sentAvatarCircle}>
-                      <Text style={styles.sentAvatarText}>{sent.initials}</Text>
+                sentRequestsList.map((sent) => {
+                  const isCancelling = cancellingRequestId === sent.id;
+                  return (
+                    <View key={sent.id} style={styles.sentItemCard}>
+                      <View style={styles.sentAvatarCircle}>
+                        <Text style={styles.sentAvatarText}>{sent.initials}</Text>
+                      </View>
+                      <View style={styles.sentInfoCol}>
+                        <Text style={styles.sentName}>{sent.name}</Text>
+                        <Text style={styles.sentSub}>
+                          {sent.username}
+                          {sent.requestedAt ? ` • ${sent.requestedAt}` : ''}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.sentCancelBtn,
+                          Boolean(cancellingRequestId) && styles.sentCancelBtnDisabled,
+                        ]}
+                        onPress={() => handleCancelSent(sent)}
+                        disabled={Boolean(cancellingRequestId)}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel friend request to ${sent.name}`}
+                      >
+                        {isCancelling ? (
+                          <ActivityIndicator size="small" color="#7A2E29" />
+                        ) : (
+                          <Text style={styles.sentCancelBtnText}>Cancel</Text>
+                        )}
+                      </TouchableOpacity>
                     </View>
-                    <View style={styles.sentInfoCol}>
-                      <Text style={styles.sentName}>{sent.name}</Text>
-                      <Text style={styles.sentSub}>
-                        {sent.username}
-                        {sent.requestedAt ? ` • ${sent.requestedAt}` : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.sentPendingBadge}>
-                      <Text style={styles.sentPendingText}>Pending</Text>
-                    </View>
-                  </View>
-                ))
+                  );
+                })
               )}
 
               <TouchableOpacity
@@ -1019,6 +1080,25 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.medium,
     fontSize: 12,
     color: '#1C675C',
+  },
+  sentCancelBtn: {
+    backgroundColor: '#F6E9E7',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+    minWidth: 68,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sentCancelBtnDisabled: {
+    opacity: 0.65,
+  },
+  sentCancelBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: '#7A2E29',
   },
   backToReceivedBtn: {
     marginTop: 12,

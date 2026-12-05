@@ -141,11 +141,13 @@ export interface ReceivedFriendRequestsScreenProps {
   requests?: FriendRequestItem[];
   sentRequests?: FriendRequestItem[];
   sentCount?: number;
+  initialTab?: 'received' | 'sent';
   connectedFriends?: ConnectedFriend[];
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   onAcceptRequest?: (requestId: string, newConnectedFriend?: ConnectedFriend) => void;
   onDeclineRequest?: (requestId: string) => void;
+  onCancelSentRequest?: (requestId: string) => void | Promise<void>;
   onUndoRequest?: (requestId: string) => void;
   onSwitchToSent?: () => void;
   onViewFriendSchedule?: (friend: FriendAvailability) => void;
@@ -171,8 +173,10 @@ export interface FriendSearchScreenProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   initialQuery?: string;
+  sentRequests?: FriendRequestItem[];
   sentCount?: number;
   onAddFriend?: (user: DiscoverableUser, createdRequest?: FriendRequestItem) => void;
+  onCancelSentRequest?: (requestId: string, userId: string) => void | Promise<void>;
   onViewSentRequests?: () => void;
   initialPendingUser?: DiscoverableUser | null;
 }

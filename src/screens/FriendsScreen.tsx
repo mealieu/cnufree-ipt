@@ -77,6 +77,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
 
   // TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
   const [isViewingReceivedScreen, setIsViewingReceivedScreen] = useState<boolean>(false);
+  const [requestsInitialTab, setRequestsInitialTab] = useState<'received' | 'sent'>('received');
 
   // Live collections fetched from backend APIs (/api/friends, /api/groups)
   const [connectedFriends, setConnectedFriends] = useState<ConnectedFriend[]>([]);
@@ -203,7 +204,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
       onOpenReceivedRequests();
       return;
     }
-    // TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
+    setRequestsInitialTab('received');
     setIsViewingReceivedScreen(true);
   }, [onOpenReceivedRequests]);
 
@@ -212,7 +213,8 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
       onOpenSentRequests();
       return;
     }
-    setActiveRequestPreview((prev) => (prev === 'sent' ? null : 'sent'));
+    setRequestsInitialTab('sent');
+    setIsViewingReceivedScreen(true);
   }, [onOpenSentRequests]);
 
   const handleToggleManageGroups = useCallback(() => {
@@ -376,6 +378,11 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     [loadFriendsData]
   );
 
+  // Handler for cancelling an outgoing friend request (persisted via DELETE /api/friends/requests/:id)
+  const handleCancelSentRequest = useCallback((requestId: string) => {
+    setSentRequests((prev) => prev.filter((r) => r.id !== requestId));
+  }, []);
+
   // Handlers for Acceptance and Decline state updates (persisted via /api/friends/requests/:id/*)
   const handleAcceptFriendRequest = useCallback(
     (requestId: string, newConnectedFriend?: ConnectedFriend) => {
@@ -500,8 +507,10 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     return (
       <FriendSearchScreen
         initialQuery={searchQuery}
+        sentRequests={sentRequests}
         sentCount={sentRequests.length}
         onAddFriend={handleAddFriendFromSearch}
+        onCancelSentRequest={(requestId) => handleCancelSentRequest(requestId)}
         onBack={() => {
           setIsFindFriendsOpen(false);
           setSearchQuery('');
@@ -512,20 +521,22 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           if (onOpenSentRequests) {
             onOpenSentRequests();
           } else {
-            setActiveRequestPreview('sent');
+            setRequestsInitialTab('sent');
+            setIsViewingReceivedScreen(true);
           }
         }}
       />
     );
   }
 
-  // TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
+  // Friend Requests screen (Received & Sent tabs)
   if (isViewingReceivedScreen) {
     return (
       <ReceivedFriendRequestsScreen
         requests={receivedRequests}
         sentRequests={sentRequests}
         sentCount={sentRequests.length}
+        initialTab={requestsInitialTab}
         connectedFriends={connectedFriends}
         onRefreshRequests={() => loadFriendsData({ isRefresh: true })}
         onBack={() => setIsViewingReceivedScreen(false)}
@@ -535,6 +546,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         }}
         onAcceptRequest={handleAcceptFriendRequest}
         onDeclineRequest={handleDeclineFriendRequest}
+        onCancelSentRequest={handleCancelSentRequest}
         onUndoRequest={handleUndoFriendRequest}
         onViewFriendSchedule={(friendSchedule) => {
           setIsViewingReceivedScreen(false);
