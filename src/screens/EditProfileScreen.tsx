@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,6 +33,15 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
   const [errors, setErrors] = useState<ProfileValidationErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleFieldChange = (field: 'firstName' | 'lastName' | 'username', value: string) => {
     if (field === 'firstName') setFirstName(value);
@@ -77,7 +86,10 @@ export const EditProfileScreen: React.FC<EditProfileScreenProps> = ({
           type: 'success',
           text: 'Profile updated successfully!',
         });
-        setTimeout(() => {
+        if (successTimerRef.current) {
+          clearTimeout(successTimerRef.current);
+        }
+        successTimerRef.current = setTimeout(() => {
           onSaveSuccess?.(result.profile!);
         }, 800);
       } else {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
   useFonts,
@@ -11,8 +11,36 @@ import {
 import { HomeScreen } from './src/screens/HomeScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
+import { PublicProfileScreen } from './src/screens/PublicProfileScreen';
 import { COLORS } from './src/constants/colors';
 import { authService } from './src/services/authService';
+
+interface PublicWebRoute {
+  mode: 'profile' | 'shared';
+  identifier: string;
+}
+
+function parsePublicWebRoute(): PublicWebRoute | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return null;
+  }
+  const path = (window.location?.pathname || '').replace(/\/+$/, '');
+  const profileMatch = path.match(/^\/profile\/([^/]+)$/i);
+  if (profileMatch && profileMatch[1]) {
+    return {
+      mode: 'profile',
+      identifier: decodeURIComponent(profileMatch[1]),
+    };
+  }
+  const sharedMatch = path.match(/^\/shared\/([^/]+)$/i);
+  if (sharedMatch && sharedMatch[1]) {
+    return {
+      mode: 'shared',
+      identifier: decodeURIComponent(sharedMatch[1]),
+    };
+  }
+  return null;
+}
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -25,6 +53,33 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showAuthScreen, setShowAuthScreen] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [publicRoute, setPublicRoute] = useState<PublicWebRoute | null>(() =>
+    parsePublicWebRoute()
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return;
+    }
+    const handlePopState = () => {
+      setPublicRoute(parsePublicWebRoute());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  const handleLeavePublicRoute = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.history.pushState({}, '', '/');
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+    setPublicRoute(null);
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -60,6 +115,19 @@ export default function App() {
         <StatusBar style="dark" />
         <ActivityIndicator size="large" color={COLORS.darkGreen} />
       </View>
+    );
+  }
+
+  if (publicRoute) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <PublicProfileScreen
+          mode={publicRoute.mode}
+          identifier={publicRoute.identifier}
+          onGoHome={handleLeavePublicRoute}
+        />
+      </>
     );
   }
 

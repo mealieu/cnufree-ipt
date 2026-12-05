@@ -4,6 +4,7 @@ import { optionalAuth, requireAuth } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { validate } from '../middleware/validate';
 import {
+  deleteAccountSchema,
   profileIdentifierParamsSchema,
   updateNotificationPreferencesSchema,
   updateProfileSchema,
@@ -98,6 +99,25 @@ profileRouter.patch(
   requireAuth,
   validate({ body: updateScheduleVisibilitySchema }),
   asyncHandler(ProfileController.updateScheduleVisibility)
+);
+
+/**
+ * [BE-04] Permanent Account Deletion
+ * DELETE /api/profile
+ * DELETE /api/profile/me
+ */
+profileRouter.delete(
+  '/',
+  requireAuth,
+  validate({ body: deleteAccountSchema }),
+  asyncHandler(ProfileController.deleteMyAccount)
+);
+
+profileRouter.delete(
+  '/me',
+  requireAuth,
+  validate({ body: deleteAccountSchema }),
+  asyncHandler(ProfileController.deleteMyAccount)
 );
 
 /**

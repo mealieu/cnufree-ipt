@@ -1,4 +1,5 @@
-import { TypedSupabaseClient } from '../config/supabase';
+import { supabaseAdmin, TypedSupabaseClient } from '../config/supabase';
+import { env } from '../config/env';
 import { AppError } from '../middleware/errorHandler';
 import {
   CanonicalScheduleVisibility,
@@ -621,9 +622,14 @@ export class ProfileService {
     supabase: TypedSupabaseClient,
     identifier: string
   ): Promise<PublicProfileResponse> {
+    const cleaned = identifier.trim().replace(/^@+/, '');
+    if (!cleaned) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Profile identifier cannot be empty.');
+    }
+
     const isUuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        identifier
+        cleaned
       );
 
     let query = supabase
@@ -633,9 +639,10 @@ export class ProfileService {
       );
 
     if (isUuid) {
-      query = query.eq('id', identifier);
+      query = query.eq('id', cleaned);
     } else {
-      query = query.ilike('username', identifier);
+      const escapedUsername = cleaned.replace(/[\\%_]/g, '\\$&');
+      query = query.ilike('username', escapedUsername);
     }
 
     const { data: profile, error } = await query.maybeSingle();
@@ -672,6 +679,59 @@ export class ProfileService {
       bio: profile.bio,
       scheduleVisibility: profile.schedule_visibility,
     };
+  }
+
+  /**
+   * Permanently deletes the authenticated user's account, cleans up their private
+   * Storage files, and deletes the auth.users record (cascading public.profiles,
+   * schedules, friendships, friend_groups, notifications, shared_links, etc.).
+   *
+   * Security: Always operates strictly on the verified JWT `userId` (`req.auth.userId`).
+   */
+  static async deleteAccount(
+    userId: string,
+    adminClient: TypedSupabaseClient = supabaseAdmin
+  ): Promise<{ deletedUserId: string }> {
+    if (!userId) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+    }
+
+    // 1. Clean up any private timetable images stored under `${userId}/`
+    const bucket = env.SUPABASE_STORAGE_BUCKET_TIMETABLES;
+    try {
+      const { data: files } = await adminClient.storage
+        .from(bucket)
+        .list(userId, { limit: 1000 });
+
+      if (files && files.length > 0) {
+        const paths = files
+          .filter((f) => Boolean(f.name))
+          .map((f) => `${userId}/${f.name}`);
+        if (paths.length > 0) {
+          await adminClient.storage.from(bucket).remove(paths);
+        }
+      }
+    } catch (storageErr: unknown) {
+      // Log non-fatal storage cleanup error and proceed with account deletion
+      console.warn(
+        '[ProfileService] Storage cleanup warning during account deletion:',
+        storageErr instanceof Error ? storageErr.message : String(storageErr)
+      );
+    }
+
+    // 2. Delete Supabase Auth user (cascades public.profiles and all related tables)
+    const { error: deleteErr } =
+      await adminClient.auth.admin.deleteUser(userId);
+
+    if (deleteErr) {
+      throw new AppError(
+        500,
+        'ACCOUNT_DELETION_FAILED',
+        `Failed to delete account: ${deleteErr.message}`
+      );
+    }
+
+    return { deletedUserId: userId };
   }
 
   /**

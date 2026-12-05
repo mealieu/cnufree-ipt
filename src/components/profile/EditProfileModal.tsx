@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -12,7 +12,10 @@ import {
 } from 'react-native';
 import { styles } from './ProfileModals.styles';
 import { UserProfileData, ProfileValidationErrors } from '../../types/profile';
-import { updateStoredProfile } from '../../mock/profileData';
+import {
+  profileService,
+  validateProfileInput,
+} from '../../services/profileService';
 
 export interface EditProfileModalProps {
   visible: boolean;
@@ -33,9 +36,14 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
   const [errors, setErrors] = useState<ProfileValidationErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
-  React.useEffect(() => {
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
     if (visible) {
       setFirstName(currentProfile.firstName || '');
       setLastName(currentProfile.lastName || '');
@@ -44,41 +52,23 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
       setFeedback(null);
       setIsSubmitting(false);
     }
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
   }, [visible, currentProfile]);
 
-  const validate = (): boolean => {
-    const errs: ProfileValidationErrors = {};
-    const tFirst = firstName.trim();
-    const tLast = lastName.trim();
-    const tUser = username.trim();
-
-    if (!tFirst) {
-      errs.firstName = 'First name is required.';
-    } else if (tFirst.length < 2) {
-      errs.firstName = 'First name must be at least 2 characters.';
-    }
-
-    if (!tLast) {
-      errs.lastName = 'Last name is required.';
-    } else if (tLast.length < 2) {
-      errs.lastName = 'Last name must be at least 2 characters.';
-    }
-
-    if (!tUser) {
-      errs.username = 'Username is required.';
-    } else if (tUser.length < 3) {
-      errs.username = 'Username must be at least 3 characters.';
-    } else if (!/^[a-zA-Z0-9_]+$/.test(tUser)) {
-      errs.username = 'Username can only contain letters, numbers, and underscores.';
-    }
-
-    setErrors(errs);
-    return Object.keys(errs).length === 0;
-  };
-
   const handleSave = async () => {
-    if (!validate()) {
-      setFeedback({ type: 'error', text: 'Please resolve the highlighted errors.' });
+    const payload = { firstName, lastName, username };
+    const validationErrors = validateProfileInput(payload);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      setFeedback({
+        type: 'error',
+        text: 'Please resolve the highlighted errors.',
+      });
       return;
     }
 
@@ -86,26 +76,39 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
     setErrors({});
     setFeedback(null);
 
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    try {
+      const result = await profileService.updateProfile(payload);
+      setIsSubmitting(false);
 
-    const tFirst = firstName.trim();
-    const tLast = lastName.trim();
-    const tUser = username.trim();
-
-    const updated = updateStoredProfile({
-      firstName: tFirst,
-      lastName: tLast,
-      username: tUser,
-      fullName: `${tFirst} ${tLast}`,
-    });
-
-    setIsSubmitting(false);
-    setFeedback({ type: 'success', text: 'Profile updated successfully!' });
-
-    setTimeout(() => {
-      onSaved(updated);
-      onClose();
-    }, 700);
+      if (result.success && result.profile) {
+        setFeedback({
+          type: 'success',
+          text: result.message || 'Profile updated successfully!',
+        });
+        const savedProfile = result.profile;
+        closeTimerRef.current = setTimeout(() => {
+          onSaved(savedProfile);
+          onClose();
+        }, 550);
+      } else {
+        if (result.errors) {
+          setErrors(result.errors);
+        }
+        setFeedback({
+          type: 'error',
+          text:
+            result.errors?.general ||
+            result.message ||
+            'Failed to save profile changes.',
+        });
+      }
+    } catch {
+      setIsSubmitting(false);
+      setFeedback({
+        type: 'error',
+        text: 'An unexpected error occurred while saving your profile.',
+      });
+    }
   };
 
   return (
@@ -152,7 +155,9 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               <View
                 style={[
                   styles.feedbackBanner,
-                  feedback.type === 'success' ? styles.successBanner : styles.errorBanner,
+                  feedback.type === 'success'
+                    ? styles.successBanner
+                    : styles.errorBanner,
                 ]}
               >
                 <Text style={styles.feedbackText}>{feedback.text}</Text>
@@ -163,15 +168,23 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             <View style={styles.formContainer}>
               <View style={styles.inputWrapper}>
                 <TextInput
-                  style={[styles.inputCard, errors.firstName && styles.inputCardError]}
+                  style={[
+                    styles.inputCard,
+                    errors.firstName && styles.inputCardError,
+                  ]}
                   value={firstName}
                   onChangeText={(val) => {
                     setFirstName(val);
-                    if (errors.firstName) setErrors((e: ProfileValidationErrors) => ({ ...e, firstName: undefined }));
+                    if (errors.firstName)
+                      setErrors((e: ProfileValidationErrors) => ({
+                        ...e,
+                        firstName: undefined,
+                      }));
                   }}
                   placeholder="First Name"
                   placeholderTextColor="#7D8D7E"
                   autoCapitalize="words"
+                  maxLength={50}
                   editable={!isSubmitting}
                   accessibilityLabel="First Name"
                 />
@@ -182,15 +195,23 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
               <View style={styles.inputWrapper}>
                 <TextInput
-                  style={[styles.inputCard, errors.lastName && styles.inputCardError]}
+                  style={[
+                    styles.inputCard,
+                    errors.lastName && styles.inputCardError,
+                  ]}
                   value={lastName}
                   onChangeText={(val) => {
                     setLastName(val);
-                    if (errors.lastName) setErrors((e: ProfileValidationErrors) => ({ ...e, lastName: undefined }));
+                    if (errors.lastName)
+                      setErrors((e: ProfileValidationErrors) => ({
+                        ...e,
+                        lastName: undefined,
+                      }));
                   }}
                   placeholder="Last Name"
                   placeholderTextColor="#7D8D7E"
                   autoCapitalize="words"
+                  maxLength={50}
                   editable={!isSubmitting}
                   accessibilityLabel="Last Name"
                 />
@@ -201,16 +222,24 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
               <View style={styles.inputWrapper}>
                 <TextInput
-                  style={[styles.inputCard, errors.username && styles.inputCardError]}
+                  style={[
+                    styles.inputCard,
+                    errors.username && styles.inputCardError,
+                  ]}
                   value={username}
                   onChangeText={(val) => {
                     setUsername(val);
-                    if (errors.username) setErrors((e: ProfileValidationErrors) => ({ ...e, username: undefined }));
+                    if (errors.username)
+                      setErrors((e: ProfileValidationErrors) => ({
+                        ...e,
+                        username: undefined,
+                      }));
                   }}
                   placeholder="Username"
                   placeholderTextColor="#7D8D7E"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  maxLength={30}
                   editable={!isSubmitting}
                   accessibilityLabel="Username"
                 />
@@ -222,7 +251,10 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
             {/* Action Button: SAVE (Figma PS-02) */}
             <TouchableOpacity
-              style={[styles.primaryActionBtn, isSubmitting && styles.primaryActionBtnDisabled]}
+              style={[
+                styles.primaryActionBtn,
+                isSubmitting && styles.primaryActionBtnDisabled,
+              ]}
               onPress={handleSave}
               disabled={isSubmitting}
               activeOpacity={0.8}

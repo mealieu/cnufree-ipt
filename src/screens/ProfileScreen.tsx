@@ -1,17 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
   ScrollView,
   SafeAreaView,
-  Alert,
+  ActivityIndicator,
+  TouchableOpacity,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { styles } from './ProfileScreen.styles';
 import { TabId } from '../types/navigation';
 import { UserProfileData, SettingItemConfig } from '../types/profile';
+import { ScheduleEntryFormData } from '../types/personalSchedule';
 import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
 import { authService } from '../services/authService';
+import {
+  FriendOptionItem,
+  GroupOptionItem,
+  profileService,
+} from '../services/profileService';
+import { scheduleService } from '../services/scheduleService';
+import { API_BASE_URL } from '../config/api';
 import { ProfileQuickActions } from '../components/profile/ProfileQuickActions';
 import { ProfileSettingsSection } from '../components/profile/ProfileSettingsSection';
 import { EditProfileModal } from '../components/profile/EditProfileModal';
@@ -26,9 +35,16 @@ import {
 } from '../components/profile/SharedLinksModal';
 import { AddScheduleModal } from '../components/profile/AddScheduleModal';
 import { ImportScheduleModal } from '../components/profile/ImportScheduleModal';
-import { NotificationSettingsModal, NotificationPreferences } from '../components/profile/NotificationSettingsModal';
-import { GroupPermissionsModal, GroupPermissionEntity } from '../components/profile/GroupPermissionsModal';
+import {
+  NotificationSettingsModal,
+  NotificationPreferences,
+} from '../components/profile/NotificationSettingsModal';
+import {
+  GroupPermissionsModal,
+  GroupPermissionEntity,
+} from '../components/profile/GroupPermissionsModal';
 import { LogoutConfirmModal } from '../components/profile/LogoutConfirmModal';
+import { DeleteAccountConfirmModal } from '../components/profile/DeleteAccountConfirmModal';
 import { PersonalScheduleModal } from '../components/personalSchedule/PersonalScheduleModal';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 
@@ -61,18 +77,25 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onNavigateTab,
   onLogout,
   onEditProfile,
-  onViewMySchedule,
 }) => {
   const [userProfile, setUserProfile] = useState<UserProfileData>(getStoredProfile());
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [feedbackVariant, setFeedbackVariant] = useState<'info' | 'error'>('info');
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+
+  // Live friends & groups for Visibility & Group Permissions modals
+  const [connectedFriends, setConnectedFriends] = useState<FriendOptionItem[]>([]);
+  const [friendGroups, setFriendGroups] = useState<GroupOptionItem[]>([]);
 
   // Modal display states for all clickables
   const [isMyScheduleVisible, setIsMyScheduleVisible] = useState(false);
   const [isEditProfileVisible, setIsEditProfileVisible] = useState(false);
   const [isVisibilityModalVisible, setIsVisibilityModalVisible] = useState(false);
   const [currentVisibility, setCurrentVisibility] = useState<VisibilityOption>('friends_only');
-  const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>(['cf-1', 'cf-2']);
-  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(['fg-it-pwends']);
+  const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [isSharedLinksVisible, setIsSharedLinksVisible] = useState(false);
   const [sharedLinkConfig, setSharedLinkConfig] = useState<SharedLinkConfig>({
     permission: 'full_schedule',
@@ -82,29 +105,98 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [isImportScheduleVisible, setIsImportScheduleVisible] = useState(false);
   const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isDeleteAccountModalVisible, setIsDeleteAccountModalVisible] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [isNotificationSettingsVisible, setIsNotificationSettingsVisible] = useState(false);
-  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>({
-    newFriendRequests: true,
-    friendRequestAccepted: true,
-    friendsScheduleUpdates: true,
-  });
+  const [notificationPreferences, setNotificationPreferences] =
+    useState<NotificationPreferences>({
+      newFriendRequests: true,
+      friendRequestAccepted: true,
+      friendsScheduleUpdates: true,
+    });
   const [isGroupPermissionsVisible, setIsGroupPermissionsVisible] = useState(false);
   const [groupPermissions, setGroupPermissions] = useState<GroupPermissionEntity[]>([]);
 
-  // Subscribe to live profile updates
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFeedback = useCallback(
+    (msg: string, variant: 'info' | 'error' = 'info') => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+      setFeedbackVariant(variant);
+      setFeedbackMessage(msg);
+      feedbackTimerRef.current = setTimeout(() => {
+        setFeedbackMessage(null);
+      }, 3600);
+    },
+    []
+  );
+
+  // Clean up transient feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Hydrate live profile, settings, friends/groups, and notification badge from backend
+  const hydrateProfileData = useCallback(async () => {
+    setIsLoadingProfile(true);
+    setProfileLoadError(null);
+
+    const [profileRes, connections] = await Promise.all([
+      profileService.fetchMyProfile(),
+      profileService.fetchFriendsAndGroups(),
+    ]);
+
+    setIsLoadingProfile(false);
+    setConnectedFriends(connections.friends);
+    setFriendGroups(connections.groups);
+
+    if (profileRes.success && profileRes.data) {
+      setUserProfile(profileRes.data.profile);
+      setCurrentVisibility(profileRes.data.visibility);
+      setSelectedFriendIds(profileRes.data.selectedFriendIds);
+      setSelectedGroupIds(profileRes.data.selectedGroupIds);
+      setNotificationPreferences(profileRes.data.notificationPreferences);
+      setGroupPermissions(profileRes.data.groupPermissions);
+    } else if (profileRes.error) {
+      setProfileLoadError(profileRes.error);
+    }
+
+    // Fetch live unread notification count cleanly
+    const token = authService.getAccessToken();
+    if (token) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/notifications/unread-count`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const body = (await res.json().catch(() => ({}))) as any;
+        if (res.ok && body.success && typeof body.data?.unreadCount === 'number') {
+          setUnreadNotificationCount(body.data.unreadCount);
+        }
+      } catch {
+        // Non-fatal badge fetch failure
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    hydrateProfileData();
+  }, [hydrateProfileData]);
+
+  // Subscribe to live profile updates from other modals
   useEffect(() => {
     const unsubscribe = subscribeToProfile((updated) => {
       setUserProfile(updated);
     });
     return unsubscribe;
   }, []);
-
-  const showFeedback = (msg: string) => {
-    setFeedbackMessage(msg);
-    setTimeout(() => {
-      setFeedbackMessage(null);
-    }, 3200);
-  };
 
   const handleQuickAction = (actionId: string) => {
     switch (actionId) {
@@ -150,18 +242,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         setIsNotificationSettingsVisible(true);
         break;
       case 'delete_account':
-        Alert.alert(
-          'Delete Account',
-          'Are you sure you want to permanently delete your account? This action cannot be undone.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: () => showFeedback('Account deletion request queued.'),
-            },
-          ]
-        );
+        setDeleteAccountError(null);
+        setIsDeleteAccountModalVisible(true);
         break;
       case 'sign_out':
         setIsLogoutModalVisible(true);
@@ -181,14 +263,133 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       if (result.success) {
         onLogout?.();
       } else {
-        Alert.alert('Sign Out Error', result.error || 'Failed to sign out.');
+        showFeedback(result.error || 'Failed to sign out. Please try again.', 'error');
       }
     } catch {
       setIsLoggingOut(false);
       setIsLogoutModalVisible(false);
-      Alert.alert('Sign Out Error', 'An unexpected error occurred while signing out.');
+      showFeedback('An unexpected error occurred while signing out.', 'error');
     }
   };
+
+  const handleConfirmDeleteAccount = async () => {
+    setIsDeletingAccount(true);
+    setDeleteAccountError(null);
+    const result = await profileService.deleteAccount();
+    setIsDeletingAccount(false);
+
+    if (result.success) {
+      setIsDeleteAccountModalVisible(false);
+      onLogout?.();
+    } else {
+      setDeleteAccountError(
+        result.error || result.message || 'Could not delete your account.'
+      );
+    }
+  };
+
+  const handleSaveVisibility = async (
+    newVisibility: VisibilityOption,
+    details?: ScheduleVisibilityDetails
+  ) => {
+    const prevVisibility = currentVisibility;
+    const prevFriends = selectedFriendIds;
+    const prevGroups = selectedGroupIds;
+
+    setCurrentVisibility(newVisibility);
+    if (details) {
+      setSelectedFriendIds(details.selectedFriendIds);
+      setSelectedGroupIds(details.selectedGroupIds);
+    }
+
+    const res = await profileService.updateScheduleVisibility(
+      newVisibility,
+      details
+    );
+
+    if (!res.success) {
+      setCurrentVisibility(prevVisibility);
+      setSelectedFriendIds(prevFriends);
+      setSelectedGroupIds(prevGroups);
+      showFeedback(res.message || 'Failed to save schedule visibility.', 'error');
+      return;
+    }
+
+    let feedback = 'Only Me (Private)';
+    if (newVisibility === 'friends_only' || newVisibility === 'friends') {
+      feedback = 'Friends Only';
+    } else if (newVisibility === 'selected_friends' || newVisibility === 'public') {
+      const fCount = details?.selectedFriendIds.length ?? selectedFriendIds.length;
+      const gCount = details?.selectedGroupIds.length ?? selectedGroupIds.length;
+      feedback = `Selected Friends (${fCount} friend${fCount === 1 ? '' : 's'}, ${gCount} group${gCount === 1 ? '' : 's'})`;
+    }
+    showFeedback(`Schedule visibility saved: ${feedback}`);
+  };
+
+  const handleSaveNotifications = async (
+    updatedPrefs: NotificationPreferences
+  ) => {
+    const prevPrefs = notificationPreferences;
+    setNotificationPreferences(updatedPrefs);
+
+    const res = await profileService.updateNotificationPreferences(updatedPrefs);
+    if (!res.success) {
+      setNotificationPreferences(prevPrefs);
+      showFeedback(
+        res.message || 'Failed to save notification preferences.',
+        'error'
+      );
+      return;
+    }
+    showFeedback('Notification preferences updated successfully!');
+  };
+
+  const handleSaveGroupPermissions = async (
+    updatedEntities: GroupPermissionEntity[]
+  ) => {
+    const prevEntities = groupPermissions;
+    setGroupPermissions(updatedEntities);
+
+    const res = await profileService.updateScheduleVisibility(
+      currentVisibility,
+      undefined,
+      updatedEntities
+    );
+
+    if (!res.success) {
+      setGroupPermissions(prevEntities);
+      showFeedback(res.message || 'Failed to save group permissions.', 'error');
+      return;
+    }
+
+    showFeedback(
+      `Group permissions saved for ${updatedEntities.length} person${
+        updatedEntities.length === 1 ? '' : 's'
+      } & groups!`
+    );
+  };
+
+  const handleAddScheduleSave = async (entry: ScheduleEntryFormData) => {
+    const res = await scheduleService.createScheduleEntry({
+      ...entry,
+      source: 'manual',
+    });
+
+    if (res.success) {
+      showFeedback(
+        `Saved "${entry.title}" (${entry.startTime} – ${entry.endTime}) to your schedule!`
+      );
+    } else {
+      showFeedback(
+        res.error || 'Could not save schedule entry to your schedule.',
+        'error'
+      );
+    }
+  };
+
+  const displayHandle = userProfile.username
+    ? `@${userProfile.username}${userProfile.email ? ` · ${userProfile.email}` : ''}`
+    : userProfile.email || '';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -203,13 +404,59 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           {/* Circular Avatar Ring & Identity */}
           <View style={styles.profileHeader}>
             <View style={styles.avatarRing}>
-              <Text style={styles.avatarInitials}>{userProfile.initials || 'BC'}</Text>
+              {isLoadingProfile && !userProfile.fullName ? (
+                <ActivityIndicator size="small" color="#151F17" />
+              ) : (
+                <Text style={styles.avatarInitials}>
+                  {userProfile.initials || 'U'}
+                </Text>
+              )}
             </View>
-            <Text style={styles.profileName}>{userProfile.fullName || 'Profile Name'}</Text>
-            <Text style={styles.profileHandle}>
-              @{userProfile.username} · {userProfile.email}
+            <Text style={styles.profileName}>
+              {userProfile.fullName || 'Loading profile...'}
             </Text>
+            {displayHandle ? (
+              <Text style={styles.profileHandle}>{displayHandle}</Text>
+            ) : null}
           </View>
+
+          {/* Profile Load Error Banner with Retry */}
+          {profileLoadError && (
+            <View
+              style={[
+                styles.toastContainer,
+                {
+                  backgroundColor: '#FDECEC',
+                  borderWidth: 1,
+                  borderColor: '#C64848',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.toastText,
+                  { color: '#9E2424', flex: 1, textAlign: 'left', marginRight: 8 },
+                ]}
+              >
+                {profileLoadError}
+              </Text>
+              <TouchableOpacity
+                onPress={hydrateProfileData}
+                style={{
+                  backgroundColor: '#9E2424',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                  Retry
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           {/* Quick Actions (4-circle row matching Figma PS-01) */}
           <ProfileQuickActions
@@ -221,7 +468,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
           {/* Feedback Toast */}
           {feedbackMessage && (
-            <View style={styles.toastContainer}>
+            <View
+              style={[
+                styles.toastContainer,
+                feedbackVariant === 'error' && {
+                  backgroundColor: '#9E2424',
+                },
+              ]}
+            >
               <Text style={styles.toastText}>{feedbackMessage}</Text>
             </View>
           )}
@@ -266,23 +520,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         currentVisibility={currentVisibility}
         initialSelectedFriendIds={selectedFriendIds}
         initialSelectedGroupIds={selectedGroupIds}
+        friends={connectedFriends}
+        groups={friendGroups}
         onClose={() => setIsVisibilityModalVisible(false)}
-        onSave={(newVisibility: VisibilityOption, details?: ScheduleVisibilityDetails) => {
-          setCurrentVisibility(newVisibility);
-          if (details) {
-            setSelectedFriendIds(details.selectedFriendIds);
-            setSelectedGroupIds(details.selectedGroupIds);
-          }
-          let feedback = 'Only Me (Private)';
-          if (newVisibility === 'friends_only' || newVisibility === 'friends') {
-            feedback = 'Friends Only';
-          } else if (newVisibility === 'selected_friends' || newVisibility === 'public') {
-            const fCount = details?.selectedFriendIds.length ?? selectedFriendIds.length;
-            const gCount = details?.selectedGroupIds.length ?? selectedGroupIds.length;
-            feedback = `Selected Friends (${fCount} friend${fCount === 1 ? '' : 's'}, ${gCount} group${gCount === 1 ? '' : 's'})`;
-          }
-          showFeedback(`Schedule visibility set to: ${feedback}`);
-        }}
+        onSave={handleSaveVisibility}
       />
 
       {/* 3. Shared Links Modal (Figma UI-43 / PS-10) */}
@@ -293,23 +534,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         onClose={() => setIsSharedLinksVisible(false)}
         onSave={(config: SharedLinkConfig) => {
           setSharedLinkConfig(config);
-          const permLabel =
-            config.permission === 'full_schedule'
-              ? 'Full Schedule'
-              : config.permission === 'free_busy_only'
-              ? 'Free/Busy Only'
-              : 'Specific Hours';
-          const expLabel =
-            config.expiration === '1_hour'
-              ? '1 hour'
-              : config.expiration === '24_hours'
-              ? '24 hours'
-              : config.expiration === '7_days'
-              ? '7 days'
-              : config.expiration === '30_days'
-              ? '30 days'
-              : 'Never';
-          showFeedback(`Shared link saved: ${permLabel} · Expires in ${expLabel}`);
+          showFeedback('Shareable schedule link created and copied!');
         }}
       />
 
@@ -317,17 +542,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <AddScheduleModal
         visible={isAddScheduleVisible}
         onClose={() => setIsAddScheduleVisible(false)}
-        onAdded={(block: { title: string; day: string; time: string; date?: string; room?: string; notes?: string }) => {
-          showFeedback(`Added "${block.title}" on ${block.date || block.day} (${block.time})`);
-        }}
+        onSave={handleAddScheduleSave}
       />
 
       {/* 5. Import Schedule Modal */}
       <ImportScheduleModal
         visible={isImportScheduleVisible}
         onClose={() => setIsImportScheduleVisible(false)}
-        onImported={() => {
-          showFeedback('Schedule imported and synced successfully!');
+        onImported={(entries) => {
+          const count = entries?.length ?? 0;
+          showFeedback(
+            count > 0
+              ? `Imported ${count} schedule item${count === 1 ? '' : 's'} into your schedule!`
+              : 'Schedule imported and synced successfully!'
+          );
         }}
         onViewMySchedule={() => setIsMyScheduleVisible(true)}
         onNavigateHome={() => onNavigateTab?.('home')}
@@ -338,28 +566,35 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         visible={isNotificationSettingsVisible}
         initialPreferences={notificationPreferences}
         onClose={() => setIsNotificationSettingsVisible(false)}
-        onSave={(updatedPrefs: NotificationPreferences) => {
-          setNotificationPreferences(updatedPrefs);
-          showFeedback('Notification preferences updated successfully!');
-        }}
+        onSave={handleSaveNotifications}
       />
 
       {/* 7. Friend Group Permissions Modal (Figma UI-45 / PS-12) */}
       <GroupPermissionsModal
         visible={isGroupPermissionsVisible}
-        initialEntities={groupPermissions.length > 0 ? groupPermissions : undefined}
+        initialEntities={groupPermissions}
+        friends={connectedFriends}
+        groups={friendGroups}
         onClose={() => setIsGroupPermissionsVisible(false)}
-        onSave={(updatedEntities: GroupPermissionEntity[]) => {
-          setGroupPermissions(updatedEntities);
-          showFeedback(
-            `Group permissions updated for ${updatedEntities.length} person${
-              updatedEntities.length === 1 ? '' : 's'
-            } & groups!`
-          );
-        }}
+        onSave={handleSaveGroupPermissions}
       />
 
-      {/* 8. Logout Confirmation Modal */}
+      {/* 8. Delete Account Confirmation Modal (Cross-platform Web + Native) */}
+      <DeleteAccountConfirmModal
+        visible={isDeleteAccountModalVisible}
+        username={userProfile.username}
+        isSubmitting={isDeletingAccount}
+        errorMessage={deleteAccountError}
+        onCancel={() => {
+          if (!isDeletingAccount) {
+            setDeleteAccountError(null);
+            setIsDeleteAccountModalVisible(false);
+          }
+        }}
+        onConfirm={handleConfirmDeleteAccount}
+      />
+
+      {/* 9. Logout Confirmation Modal */}
       <LogoutConfirmModal
         visible={isLogoutModalVisible}
         isSubmitting={isLoggingOut}
@@ -368,7 +603,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         onConfirm={handleConfirmLogout}
       />
 
-      {/* 7. Personal Daily Schedule Modal (PS-03) */}
+      {/* 10. Personal Daily & Weekly Schedule Modal (PS-03 / PS-04) */}
       <PersonalScheduleModal
         visible={isMyScheduleVisible}
         onClose={() => setIsMyScheduleVisible(false)}
@@ -381,7 +616,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={unreadNotificationCount}
       />
     </SafeAreaView>
   );

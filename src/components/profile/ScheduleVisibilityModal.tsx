@@ -9,15 +9,15 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { styles } from './ProfileModals.styles';
-import {
-  EXTENDED_CONNECTED_FRIENDS,
-  INITIAL_FRIEND_GROUPS,
-} from '../../mock/friendsData';
 import { UsersGroupIcon } from './ProfileIcons';
 import {
   VisibilityOption,
   ScheduleVisibilityDetails,
 } from '../../types/profile';
+import {
+  FriendOptionItem,
+  GroupOptionItem,
+} from '../../services/profileService';
 
 export type { VisibilityOption, ScheduleVisibilityDetails };
 
@@ -26,6 +26,8 @@ export interface ScheduleVisibilityModalProps {
   currentVisibility?: VisibilityOption;
   initialSelectedFriendIds?: string[];
   initialSelectedGroupIds?: string[];
+  friends?: FriendOptionItem[];
+  groups?: GroupOptionItem[];
   onClose: () => void;
   onSave: (
     visibility: VisibilityOption,
@@ -44,8 +46,10 @@ function normalizeVisibility(val?: VisibilityOption): CanonicalOption {
 export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = ({
   visible,
   currentVisibility = 'friends_only',
-  initialSelectedFriendIds = ['cf-1', 'cf-2'],
-  initialSelectedGroupIds = ['fg-it-pwends'],
+  initialSelectedFriendIds = [],
+  initialSelectedGroupIds = [],
+  friends = [],
+  groups = [],
   onClose,
   onSave,
 }) => {
@@ -77,23 +81,21 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
 
   // Filtered friends list for access configuration
   const filteredFriends = useMemo(() => {
-    if (!searchQuery.trim()) return EXTENDED_CONNECTED_FRIENDS;
+    if (!searchQuery.trim()) return friends;
     const q = searchQuery.toLowerCase().trim();
-    return EXTENDED_CONNECTED_FRIENDS.filter(
+    return friends.filter(
       (f) =>
         f.name.toLowerCase().includes(q) ||
         f.username.toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [searchQuery, friends]);
 
   // Filtered groups list for access configuration
   const filteredGroups = useMemo(() => {
-    if (!searchQuery.trim()) return INITIAL_FRIEND_GROUPS;
+    if (!searchQuery.trim()) return groups;
     const q = searchQuery.toLowerCase().trim();
-    return INITIAL_FRIEND_GROUPS.filter((g) =>
-      g.name.toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
+    return groups.filter((g) => g.name.toLowerCase().includes(q));
+  }, [searchQuery, groups]);
 
   // Toggle friend selection
   const handleToggleFriend = (id: string) => {
@@ -112,15 +114,15 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
   // Select all or clear all for current subtab
   const handleToggleAllCurrent = () => {
     if (activeSubTab === 'friends') {
-      const allIds = EXTENDED_CONNECTED_FRIENDS.map((f) => f.id);
-      if (selectedFriendIds.length === allIds.length) {
+      const allIds = friends.map((f) => f.id);
+      if (selectedFriendIds.length === allIds.length && allIds.length > 0) {
         setSelectedFriendIds([]);
       } else {
         setSelectedFriendIds(allIds);
       }
     } else {
-      const allIds = INITIAL_FRIEND_GROUPS.map((g) => g.id);
-      if (selectedGroupIds.length === allIds.length) {
+      const allIds = groups.map((g) => g.id);
+      if (selectedGroupIds.length === allIds.length && allIds.length > 0) {
         setSelectedGroupIds([]);
       } else {
         setSelectedGroupIds(allIds);
@@ -366,8 +368,8 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                 <View style={styles.subViewShortcutRow}>
                   <Text style={styles.subViewCountText}>
                     {activeSubTab === 'friends'
-                      ? `${selectedFriendIds.length} of ${EXTENDED_CONNECTED_FRIENDS.length} friends selected`
-                      : `${selectedGroupIds.length} of ${INITIAL_FRIEND_GROUPS.length} groups selected`}
+                      ? `${selectedFriendIds.length} of ${friends.length} friends selected`
+                      : `${selectedGroupIds.length} of ${groups.length} groups selected`}
                   </Text>
                   <TouchableOpacity
                     onPress={handleToggleAllCurrent}
@@ -375,12 +377,10 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                   >
                     <Text style={styles.subViewShortcutBtnText}>
                       {activeSubTab === 'friends'
-                        ? selectedFriendIds.length ===
-                          EXTENDED_CONNECTED_FRIENDS.length
+                        ? selectedFriendIds.length === friends.length && friends.length > 0
                           ? 'Clear All'
                           : 'Select All'
-                        : selectedGroupIds.length ===
-                          INITIAL_FRIEND_GROUPS.length
+                        : selectedGroupIds.length === groups.length && groups.length > 0
                         ? 'Clear All'
                         : 'Select All'}
                     </Text>
@@ -390,6 +390,13 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                 {/* Scrollable Items List */}
                 <View style={styles.subViewItemList}>
                   {activeSubTab === 'friends' ? (
+                    filteredFriends.length === 0 ? (
+                      <Text style={styles.subViewSubtitle}>
+                        {friends.length === 0
+                          ? 'No connected friends yet. Add friends to grant custom access.'
+                          : 'No friends match your search.'}
+                      </Text>
+                    ) : (
                     filteredFriends.map((friend) => {
                       const isChecked = selectedFriendIds.includes(friend.id);
                       return (
@@ -440,6 +447,13 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                         </TouchableOpacity>
                       );
                     })
+                    )
+                  ) : filteredGroups.length === 0 ? (
+                    <Text style={styles.subViewSubtitle}>
+                      {groups.length === 0
+                        ? 'No friend groups yet. Create a group to grant custom access.'
+                        : 'No groups match your search.'}
+                    </Text>
                   ) : (
                     filteredGroups.map((group) => {
                       const isChecked = selectedGroupIds.includes(group.id);

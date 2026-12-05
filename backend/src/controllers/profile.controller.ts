@@ -197,4 +197,24 @@ export class ProfileController {
       data: { profile },
     });
   }
+
+  /**
+   * DELETE /api/profile / DELETE /api/profile/me
+   * Permanently deletes the authenticated user's account and all associated data.
+   */
+  static async deleteMyAccount(req: Request, res: Response): Promise<void> {
+    const userId = req.auth?.userId;
+
+    if (!userId) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+    }
+
+    const result = await ProfileService.deleteAccount(userId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Your account and associated data have been permanently deleted.',
+      data: result,
+    });
+  }
 }

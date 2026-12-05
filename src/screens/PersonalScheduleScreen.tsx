@@ -1,6 +1,7 @@
 import React from 'react';
 import { PersonalScheduleScreenProps } from '../types/personalSchedule';
 import { PersonalScheduleModal } from '../components/personalSchedule/PersonalScheduleModal';
+import { getTodayDayKey } from '../services/scheduleService';
 
 /**
  * PersonalScheduleScreen (PS-03 / PS-04)
@@ -9,7 +10,7 @@ import { PersonalScheduleModal } from '../components/personalSchedule/PersonalSc
 export const PersonalScheduleScreen: React.FC<PersonalScheduleScreenProps> = ({
   onBack,
   onNavigateTab,
-  initialDateKey = 'tue',
+  initialDateKey,
   initialViewMode = 'daily',
 }) => {
   return (
@@ -17,7 +18,7 @@ export const PersonalScheduleScreen: React.FC<PersonalScheduleScreenProps> = ({
       visible={true}
       onClose={onBack}
       onNavigateTab={onNavigateTab}
-      initialDateKey={initialDateKey}
+      initialDateKey={initialDateKey || getTodayDayKey()}
       initialViewMode={initialViewMode}
     />
   );

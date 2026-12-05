@@ -7,23 +7,24 @@ import {
   StyleSheet,
   TouchableOpacity,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { FONTS } from '../../constants/typography';
 import { TabId } from '../../types/navigation';
 import {
-  PersonalScheduleDay,
   PersonalSchedulePeriod,
   PersonalScheduleViewMode,
   ScheduleEntryFormData,
   WeeklyScheduleDay,
   WeeklyScheduleSlot,
-  WeeklyScheduleWeek,
 } from '../../types/personalSchedule';
 import {
-  getInitialPersonalScheduleDays,
-  getInitialWeeklyScheduleWeeks,
-} from '../../mock/personalScheduleData';
+  BackendScheduleRecord,
+  buildWeekSchedulesFromRecords,
+  getTodayDayKey,
+  scheduleService,
+} from '../../services/scheduleService';
 import { PeriodActionModal } from './PeriodActionModal';
 import { EditScheduleEntryModal } from './EditScheduleEntryModal';
 import { DailyScheduleDetailModal } from './DailyScheduleDetailModal';
@@ -43,47 +44,61 @@ export interface PersonalScheduleModalProps {
 export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
   visible,
   onClose,
-  initialDateKey = 'tue', // Default to Tuesday matching Figma mockup
+  initialDateKey,
   initialViewMode = 'daily',
 }) => {
+  const defaultDayKey = initialDateKey || getTodayDayKey();
+
   // 1. View Mode State: 'daily' vs 'weekly' (PS-03 vs PS-04)
   const [viewMode, setViewMode] = useState<PersonalScheduleViewMode>(initialViewMode);
 
-  // 1B. Weekly Schedule Weeks State & Navigation (PS-04)
-  const [weeklyWeeks] = useState<WeeklyScheduleWeek[]>(() =>
-    getInitialWeeklyScheduleWeeks()
-  );
-  const [selectedWeekIndex, setSelectedWeekIndex] = useState<number>(1); // Default to week-2 (Oct 19 - 25, 2026)
-  const currentWeek = useMemo(() => {
-    return weeklyWeeks[selectedWeekIndex] || weeklyWeeks[0];
-  }, [weeklyWeeks, selectedWeekIndex]);
+  // 2. Live Persisted Schedule Records from Backend (zero hardcoded mock classes)
+  const [records, setRecords] = useState<BackendScheduleRecord[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+
+  // 3. Selected Day State ('mon'..'sun')
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(defaultDayKey);
 
   // Weekly Schedule Details Modal State (PS-04)
   const [selectedDayForDetail, setSelectedDayForDetail] = useState<WeeklyScheduleDay | null>(null);
   const [selectedSlotForDetail, setSelectedSlotForDetail] = useState<WeeklyScheduleSlot | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
 
-  // 2. Central Schedule Days Data State
-  const [scheduleDays, setScheduleDays] = useState<PersonalScheduleDay[]>(() =>
-    getInitialPersonalScheduleDays()
-  );
+  const loadSchedules = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    const result = await scheduleService.fetchMySchedules();
+    setIsLoading(false);
+    if (result.success) {
+      setRecords(result.schedules);
+    } else {
+      setLoadError(result.error || 'Could not load your schedule.');
+    }
+  }, []);
 
-  // 3. Selected Day State (e.g. 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
-  const [selectedDayKey, setSelectedDayKey] = useState<string>(initialDateKey);
-
-  // Reset day key if re-opened
+  // Fetch live schedules and reset view when opened
   useEffect(() => {
     if (visible) {
-      setSelectedDayKey(initialDateKey);
+      setSelectedDayKey(initialDateKey || getTodayDayKey());
       setViewMode(initialViewMode);
+      setWeekOffset(0);
+      loadSchedules();
     }
-  }, [visible, initialDateKey, initialViewMode]);
+  }, [visible, initialDateKey, initialViewMode, loadSchedules]);
+
+  // Derive Daily and Weekly views dynamically from live backend records
+  const { dailyDays: scheduleDays, weeklyWeek: currentWeek } = useMemo(
+    () => buildWeekSchedulesFromRecords(records, weekOffset),
+    [records, weekOffset]
+  );
 
   // 4. Currently active day object
   const currentDay = useMemo(() => {
     return (
       scheduleDays.find((d) => d.dayKey === selectedDayKey) ||
-      scheduleDays[1] // Default to Tuesday
+      scheduleDays[0]
     );
   }, [scheduleDays, selectedDayKey]);
 
@@ -146,12 +161,12 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
 
   // Weekly Navigation (< and > buttons) (PS-04)
   const handlePrevWeek = useCallback(() => {
-    setSelectedWeekIndex((prev) => (prev > 0 ? prev - 1 : weeklyWeeks.length - 1));
-  }, [weeklyWeeks.length]);
+    setWeekOffset((prev) => prev - 1);
+  }, []);
 
   const handleNextWeek = useCallback(() => {
-    setSelectedWeekIndex((prev) => (prev < weeklyWeeks.length - 1 ? prev + 1 : 0));
-  }, [weeklyWeeks.length]);
+    setWeekOffset((prev) => prev + 1);
+  }, []);
 
   // Weekly Schedule Details Actions (PS-04)
   const handleSelectDayFromWeekly = useCallback((day: WeeklyScheduleDay) => {
@@ -190,35 +205,33 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
     setIsEditModalOpen(true);
   }, []);
 
-  const handleToggleStatus = useCallback((period: PersonalSchedulePeriod) => {
+  const handleToggleStatus = useCallback(async (period: PersonalSchedulePeriod) => {
     const updatedStatus = !period.isBusy;
     const newTitle = updatedStatus
       ? (period.title === 'Free' ? 'Busy' : period.title)
       : 'Free';
 
-    setScheduleDays((prevDays) =>
-      prevDays.map((day) => {
-        if (day.dayKey !== period.dayKey) return day;
-        return {
-          ...day,
-          periods: day.periods.map((p) =>
-            p.id === period.id
-              ? {
-                  ...p,
-                  isBusy: updatedStatus,
-                  title: newTitle,
-                }
-              : p
-          ),
-        };
-      })
-    );
-
     setIsActionModalOpen(false);
-    showToast(
-      updatedStatus ? 'Marked as Occupied' : 'Marked as Free',
-      `Period is now set to ${updatedStatus ? 'Busy' : 'Free'}.`
-    );
+    const res = await scheduleService.updateScheduleEntry(period.id, {
+      isBusy: updatedStatus,
+      title: newTitle,
+    });
+
+    if (res.success && res.schedule) {
+      setRecords((prev) =>
+        prev.map((r) => (r.id === period.id ? res.schedule! : r))
+      );
+      showToast(
+        updatedStatus ? 'Marked as Occupied' : 'Marked as Free',
+        `Period is now set to ${updatedStatus ? 'Busy' : 'Free'}.`
+      );
+    } else {
+      showToast(
+        'Update Failed',
+        res.error || 'Could not update schedule status.',
+        'error'
+      );
+    }
   }, [showToast]);
 
   const handlePromptDelete = useCallback((period: PersonalSchedulePeriod) => {
@@ -227,81 +240,69 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
     setIsDeleteConfirmOpen(true);
   }, []);
 
-  const handleConfirmDelete = useCallback(() => {
+  const handleConfirmDelete = useCallback(async () => {
     if (!periodToDelete) return;
-
-    setScheduleDays((prevDays) =>
-      prevDays.map((day) => {
-        if (day.dayKey !== periodToDelete.dayKey) return day;
-        return {
-          ...day,
-          periods: day.periods.filter((p) => p.id !== periodToDelete.id),
-        };
-      })
-    );
+    const targetId = periodToDelete.id;
 
     setIsDeleteConfirmOpen(false);
     setPeriodToDelete(null);
-    showToast('Schedule Entry Removed', 'The period has been deleted from your schedule.');
+
+    const res = await scheduleService.deleteScheduleEntry(targetId);
+    if (res.success) {
+      setRecords((prev) => prev.filter((r) => r.id !== targetId));
+      showToast('Schedule Entry Removed', 'The period has been deleted from your schedule.');
+    } else {
+      showToast(
+        'Delete Failed',
+        res.error || 'Could not delete schedule entry.',
+        'error'
+      );
+    }
   }, [periodToDelete, showToast]);
 
-  const handleSaveEntry = useCallback((formData: ScheduleEntryFormData) => {
-    const timeRangeStr = `${formData.startTime} – ${formData.endTime}`;
-
+  const handleSaveEntry = useCallback(async (formData: ScheduleEntryFormData) => {
     if (formData.id) {
-      // Editing existing period
-      setScheduleDays((prevDays) =>
-        prevDays.map((day) => {
-          if (day.dayKey !== formData.dayKey) return day;
-          return {
-            ...day,
-            periods: day.periods.map((p) =>
-              p.id === formData.id
-                ? {
-                    ...p,
-                    title: formData.title,
-                    isBusy: formData.isBusy,
-                    startTime: formData.startTime,
-                    endTime: formData.endTime,
-                    timeRange: timeRangeStr,
-                    timeMarker: formData.timeMarker || formData.startTime,
-                    room: formData.room,
-                    notes: formData.notes,
-                    dayKey: formData.dayKey,
-                  }
-                : p
-            ),
-          };
-        })
-      );
-      showToast('Schedule Entry Updated', `Updated "${formData.title}".`);
-    } else {
-      // Adding new period
-      const newPeriod: PersonalSchedulePeriod = {
-        id: `ps-entry-${Date.now()}`,
+      const res = await scheduleService.updateScheduleEntry(formData.id, {
         title: formData.title,
         isBusy: formData.isBusy,
         startTime: formData.startTime,
         endTime: formData.endTime,
-        timeRange: timeRangeStr,
-        timeMarker: formData.timeMarker || formData.startTime,
-        startHour: 8.0,
-        endHour: 9.0,
-        room: formData.room,
-        notes: formData.notes,
         dayKey: formData.dayKey,
-      };
+        room: formData.room || null,
+        notes: formData.notes || null,
+      });
 
-      setScheduleDays((prevDays) =>
-        prevDays.map((day) => {
-          if (day.dayKey !== formData.dayKey) return day;
-          return {
-            ...day,
-            periods: [...day.periods, newPeriod],
-          };
-        })
-      );
-      showToast('Schedule Entry Added', `Added "${formData.title}" to ${formData.dayKey.toUpperCase()}.`);
+      if (res.success && res.schedule) {
+        setRecords((prev) =>
+          prev.map((r) => (r.id === formData.id ? res.schedule! : r))
+        );
+        showToast('Schedule Entry Updated', `Updated "${formData.title}".`);
+      } else {
+        showToast(
+          'Update Failed',
+          res.error || 'Could not save schedule changes.',
+          'error'
+        );
+      }
+    } else {
+      const res = await scheduleService.createScheduleEntry({
+        ...formData,
+        source: 'manual',
+      });
+
+      if (res.success && res.schedule) {
+        setRecords((prev) => [...prev, res.schedule!]);
+        showToast(
+          'Schedule Entry Added',
+          `Added "${formData.title}" to ${formData.dayKey.toUpperCase()}.`
+        );
+      } else {
+        showToast(
+          'Add Failed',
+          res.error || 'Could not save schedule entry.',
+          'error'
+        );
+      }
     }
   }, [showToast]);
 
@@ -388,6 +389,61 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
                 </TouchableOpacity>
               </View>
             </View>
+
+            {/* Loading / Error State Banner */}
+            {isLoading && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(255,255,255,0.9)',
+                  borderRadius: 10,
+                  paddingVertical: 10,
+                  paddingHorizontal: 14,
+                  marginBottom: 12,
+                  gap: 8,
+                }}
+              >
+                <ActivityIndicator size="small" color="#2F422D" />
+                <Text style={{ fontFamily: FONTS.medium, fontSize: 13, color: '#1E2A20' }}>
+                  Loading your schedule...
+                </Text>
+              </View>
+            )}
+
+            {loadError && !isLoading && (
+              <View
+                style={{
+                  backgroundColor: '#FDECEC',
+                  borderColor: '#C64848',
+                  borderWidth: 1,
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <Text style={{ flex: 1, fontSize: 12, color: '#9E2424', marginRight: 8 }}>
+                  {loadError}
+                </Text>
+                <TouchableOpacity
+                  onPress={loadSchedules}
+                  style={{
+                    backgroundColor: '#9E2424',
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 6,
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                    Retry
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* 3. Conditional Navigation & Content: DAILY (PS-03) vs WEEKLY (PS-04) */}
             {viewMode === 'daily' ? (

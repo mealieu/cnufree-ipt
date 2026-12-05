@@ -16,6 +16,10 @@ import {
   PersonalSchedulePeriod,
   ScheduleEntryFormData,
 } from '../../types/personalSchedule';
+import {
+  getTodayDayKey,
+  getTodayFormattedDate,
+} from '../../services/scheduleService';
 
 export interface AddEditScheduleEntryModalProps {
   visible: boolean;
@@ -26,15 +30,70 @@ export interface AddEditScheduleEntryModalProps {
   onSave: (entry: ScheduleEntryFormData) => void;
 }
 
-const WEEK_DATE_OPTIONS = [
-  { dayKey: 'mon', date: '19 / 10 / 2026' },
-  { dayKey: 'tue', date: '20 / 10 / 2026' },
-  { dayKey: 'wed', date: '21 / 10 / 2026' },
-  { dayKey: 'thu', date: '22 / 10 / 2026' },
-  { dayKey: 'fri', date: '23 / 10 / 2026' },
-  { dayKey: 'sat', date: '24 / 10 / 2026' },
-  { dayKey: 'sun', date: '25 / 10 / 2026' },
-];
+const DAY_KEY_TO_OFFSET: Record<string, number> = {
+  mon: 0,
+  tue: 1,
+  wed: 2,
+  thu: 3,
+  fri: 4,
+  sat: 5,
+  sun: 6,
+};
+
+function getCurrentWeekDateForDayKey(targetDayKey: string): string {
+  const offset = DAY_KEY_TO_OFFSET[targetDayKey];
+  if (offset === undefined) return getTodayFormattedDate();
+  const now = new Date();
+  const dow = now.getDay();
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + diffToMonday + offset
+  );
+  const dd = String(target.getDate()).padStart(2, '0');
+  const mm = String(target.getMonth() + 1).padStart(2, '0');
+  const yyyy = target.getFullYear();
+  return `${dd} / ${mm} / ${yyyy}`;
+}
+
+function resolveDayKeyFromDateInput(dateStr: string, fallback: string): string {
+  const slashMatch = dateStr.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})$/);
+  let parsed: Date | null = null;
+  if (slashMatch) {
+    const d = parseInt(slashMatch[1], 10);
+    const m = parseInt(slashMatch[2], 10) - 1;
+    const y = parseInt(slashMatch[3], 10);
+    parsed = new Date(y, m, d);
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+    const [y, m, d] = dateStr.trim().split('-').map((n) => parseInt(n, 10));
+    parsed = new Date(y, m - 1, d);
+  }
+  if (!parsed || isNaN(parsed.getTime())) return fallback;
+  const keys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  return keys[parsed.getDay()] || fallback;
+}
+
+function parseTimeMinutes(timeStr: string): number {
+  const raw = timeStr.trim().toUpperCase();
+  const m12 = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
+  if (m12) {
+    let h = parseInt(m12[1], 10);
+    const min = parseInt(m12[2], 10);
+    if (h < 1 || h > 12 || min < 0 || min > 59) return -1;
+    if (m12[3] === 'AM' && h === 12) h = 0;
+    if (m12[3] === 'PM' && h < 12) h += 12;
+    return h * 60 + min;
+  }
+  const m24 = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (m24) {
+    const h = parseInt(m24[1], 10);
+    const min = parseInt(m24[2], 10);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return -1;
+    return h * 60 + min;
+  }
+  return -1;
+}
 
 export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps> = ({
   visible,
@@ -46,10 +105,10 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
 }) => {
   // Form State
   const [activityName, setActivityName] = useState('');
-  const [date, setDate] = useState('24 / 10 / 2026'); // Matches exact Figma wireframe default
-  const [dayKey, setDayKey] = useState('sat');
-  const [startTime, setStartTime] = useState('7:00 AM'); // Matches exact wireframe
-  const [endTime, setEndTime] = useState('3:00 AM');   // Matches exact wireframe
+  const [date, setDate] = useState(getTodayFormattedDate());
+  const [dayKey, setDayKey] = useState(getTodayDayKey());
+  const [startTime, setStartTime] = useState('8:00 AM');
+  const [endTime, setEndTime] = useState('9:30 AM');
   const [notes, setNotes] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -57,25 +116,20 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
   useEffect(() => {
     if (visible) {
       if (initialPeriod) {
+        const resolvedDayKey = initialPeriod.dayKey || selectedDayKey || getTodayDayKey();
         setActivityName(initialPeriod.title || '');
-        setDayKey(initialPeriod.dayKey || selectedDayKey || 'sat');
-        const matchedDate = WEEK_DATE_OPTIONS.find(
-          (d) => d.dayKey === (initialPeriod.dayKey || selectedDayKey)
-        )?.date;
-        setDate(initialDate || matchedDate || '24 / 10 / 2026');
-        setStartTime(initialPeriod.startTime || '7:00 AM');
-        setEndTime(initialPeriod.endTime || '3:00 AM');
+        setDayKey(resolvedDayKey);
+        setDate(initialDate || getCurrentWeekDateForDayKey(resolvedDayKey));
+        setStartTime(initialPeriod.startTime || '8:00 AM');
+        setEndTime(initialPeriod.endTime || '9:30 AM');
         setNotes(initialPeriod.notes || initialPeriod.room || '');
       } else {
+        const resolvedDayKey = selectedDayKey || getTodayDayKey();
         setActivityName('');
-        const resolvedDayKey = selectedDayKey || 'sat';
         setDayKey(resolvedDayKey);
-        const matchedDate = WEEK_DATE_OPTIONS.find(
-          (d) => d.dayKey === resolvedDayKey
-        )?.date;
-        setDate(initialDate || matchedDate || '24 / 10 / 2026');
-        setStartTime('7:00 AM');
-        setEndTime('3:00 AM');
+        setDate(initialDate || getCurrentWeekDateForDayKey(resolvedDayKey));
+        setStartTime('8:00 AM');
+        setEndTime('9:30 AM');
         setNotes('');
       }
       setErrorMessage(null);
@@ -102,17 +156,23 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
       return;
     }
 
-    // Resolve day key from date string if custom
-    let resolvedDayKey = dayKey;
-    const match = WEEK_DATE_OPTIONS.find((d) => d.date === trimmedDate);
-    if (match) {
-      resolvedDayKey = match.dayKey;
+    const startMins = parseTimeMinutes(trimmedStart);
+    const endMins = parseTimeMinutes(trimmedEnd);
+    if (startMins < 0 || endMins < 0) {
+      setErrorMessage('Use valid time formats like "8:00 AM" or "14:30".');
+      return;
     }
+    if (endMins <= startMins) {
+      setErrorMessage('End Time must be later than Start Time.');
+      return;
+    }
+
+    const resolvedDayKey = resolveDayKeyFromDateInput(trimmedDate, dayKey);
 
     onSave({
       id: initialPeriod ? initialPeriod.id : undefined,
       title: trimmedTitle,
-      isBusy: true,
+      isBusy: initialPeriod ? initialPeriod.isBusy : true,
       dayKey: resolvedDayKey,
       date: trimmedDate,
       startTime: trimmedStart,

@@ -16,45 +16,20 @@ import {
 } from '../../types/profile';
 import { UsersGroupIcon } from './ProfileIcons';
 import {
-  EXTENDED_CONNECTED_FRIENDS,
-  INITIAL_FRIEND_GROUPS,
-} from '../../mock/friendsData';
+  FriendOptionItem,
+  GroupOptionItem,
+} from '../../services/profileService';
 
 export type { GroupAccessLevel, GroupPermissionEntity, GroupPermissionsConfig };
 
 export interface GroupPermissionsModalProps {
   visible: boolean;
   initialEntities?: GroupPermissionEntity[];
+  friends?: FriendOptionItem[];
+  groups?: GroupOptionItem[];
   onClose: () => void;
   onSave: (entities: GroupPermissionEntity[]) => void;
 }
-
-const DEFAULT_ENTITIES: GroupPermissionEntity[] = [
-  {
-    id: 'ent-andrei',
-    name: 'Andrei Manrique',
-    handle: 'andreeyuuh',
-    isGroup: false,
-    accessLevel: 'full_view',
-    avatarInitials: 'AM',
-  },
-  {
-    id: 'ent-jp',
-    name: 'JP Daluro',
-    handle: 'jpd2005',
-    isGroup: false,
-    accessLevel: 'free_only',
-    avatarInitials: 'JD',
-  },
-  {
-    id: 'ent-it-girls',
-    name: 'it girls',
-    handle: undefined,
-    isGroup: true,
-    accessLevel: 'busy_only',
-    avatarInitials: 'IG',
-  },
-];
 
 const ACCESS_OPTIONS: { id: GroupAccessLevel; label: string; desc: string }[] = [
   { id: 'full_view', label: 'Full View', desc: 'Can see full schedule, class titles, and rooms' },
@@ -65,11 +40,13 @@ const ACCESS_OPTIONS: { id: GroupAccessLevel; label: string; desc: string }[] = 
 export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
   visible,
   initialEntities,
+  friends = [],
+  groups = [],
   onClose,
   onSave,
 }) => {
   const [entities, setEntities] = useState<GroupPermissionEntity[]>(
-    initialEntities && initialEntities.length > 0 ? initialEntities : DEFAULT_ENTITIES
+    initialEntities ?? []
   );
   const [activeDropdownId, setActiveDropdownId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,46 +54,48 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
   // Sync state whenever modal opens
   useEffect(() => {
     if (visible) {
-      setEntities(
-        initialEntities && initialEntities.length > 0 ? initialEntities : DEFAULT_ENTITIES
-      );
+      setEntities(initialEntities ?? []);
       setActiveDropdownId(null);
       setSearchQuery('');
     }
   }, [visible, initialEntities]);
 
-  // Suggestions for adding new people or groups
+  // Suggestions for adding new people or groups from real user connections
   const suggestions = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase().trim();
     const existingIds = new Set(entities.map((e) => e.id));
 
-    const friendMatches = EXTENDED_CONNECTED_FRIENDS.filter(
-      (f) =>
-        !existingIds.has(f.id) &&
-        (f.name.toLowerCase().includes(q) || f.username.toLowerCase().includes(q))
-    ).map((f) => ({
-      id: f.id,
-      name: f.name,
-      handle: f.username.replace('@', ''),
-      isGroup: false,
-      avatarInitials: f.initials,
-      accessLevel: 'full_view' as GroupAccessLevel,
-    }));
+    const friendMatches = friends
+      .filter(
+        (f) =>
+          !existingIds.has(f.id) &&
+          (f.name.toLowerCase().includes(q) || f.username.toLowerCase().includes(q))
+      )
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        handle: f.username.replace('@', ''),
+        isGroup: false,
+        avatarInitials: f.initials,
+        accessLevel: 'full_view' as GroupAccessLevel,
+      }));
 
-    const groupMatches = INITIAL_FRIEND_GROUPS.filter(
-      (g) => !existingIds.has(g.id) && g.name.toLowerCase().includes(q)
-    ).map((g) => ({
-      id: g.id,
-      name: g.name,
-      handle: `${g.memberCount} members`,
-      isGroup: true,
-      avatarInitials: g.name.slice(0, 2).toUpperCase(),
-      accessLevel: 'full_view' as GroupAccessLevel,
-    }));
+    const groupMatches = groups
+      .filter(
+        (g) => !existingIds.has(g.id) && g.name.toLowerCase().includes(q)
+      )
+      .map((g) => ({
+        id: g.id,
+        name: g.name,
+        handle: `${g.memberCount} members`,
+        isGroup: true,
+        avatarInitials: g.name.slice(0, 2).toUpperCase(),
+        accessLevel: 'full_view' as GroupAccessLevel,
+      }));
 
     return [...friendMatches, ...groupMatches];
-  }, [searchQuery, entities]);
+  }, [searchQuery, entities, friends, groups]);
 
   // Change permission for an entity
   const handleChangePermission = (id: string, newLevel: GroupAccessLevel) => {
@@ -208,7 +187,21 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
               )}
 
               {/* List of entities with access */}
-              {entities.map((entity) => {
+              {entities.length === 0 ? (
+                <Text
+                  style={{
+                    color: '#EEF4EC',
+                    fontSize: 13,
+                    textAlign: 'center',
+                    paddingVertical: 14,
+                  }}
+                >
+                  {friends.length === 0 && groups.length === 0
+                    ? 'No connected friends or groups yet. Once you add friends or create groups, search above to set custom access.'
+                    : 'No custom access rules configured yet. Search your friends or groups above to add one.'}
+                </Text>
+              ) : (
+              entities.map((entity) => {
                 const isDropdownOpen = activeDropdownId === entity.id;
                 const activeLevelObj =
                   ACCESS_OPTIONS.find((opt) => opt.id === entity.accessLevel) ||
@@ -336,7 +329,8 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
                     )}
                   </View>
                 );
-              })}
+              })
+              )}
             </View>
 
             {/* Bottom Right Save Button (Figma UI-45 Match) */}

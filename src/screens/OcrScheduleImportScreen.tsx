@@ -7,6 +7,7 @@ import {
   Platform,
   StatusBar as RNStatusBar,
   ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 import { COLORS } from '../constants/colors';
 import { FONTS } from '../constants/typography';
@@ -22,9 +23,10 @@ import {
   OcrScheduleImportScreenProps,
 } from '../types/ocrImport';
 import {
-  DEFAULT_EXTRACTED_SCHEDULES,
-  factCheckScheduleImage,
-} from '../mock/ocrData';
+  PickedImageFile,
+  scheduleService,
+} from '../services/scheduleService';
+import { getStoredProfile } from '../mock/profileData';
 
 export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = ({
   onClose,
@@ -32,15 +34,14 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
   onBackToHome,
   onImportSuccess,
 }) => {
+  const userProfile = getStoredProfile();
+
   // Step state: 'upload' | 'processing' | 'review' | 'success' | 'error' (PS-08)
   const [currentStep, setCurrentStep] = useState<OcrImportStep>('upload');
-  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
-  const [uploadedFileSize, setUploadedFileSize] = useState<number | undefined>(undefined);
-
-  // Extracted schedule entries that user can edit in PS-07 review screen
-  const [extractedEntries, setExtractedEntries] = useState<OcrExtractedEntry[]>(
-    DEFAULT_EXTRACTED_SCHEDULES
-  );
+  const [selectedFile, setSelectedFile] = useState<PickedImageFile | null>(null);
+  const [extractedEntries, setExtractedEntries] = useState<OcrExtractedEntry[]>([]);
+  const [savedCount, setSavedCount] = useState<number>(0);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   // Confirmation modal state (PS-08)
   const [confirmationType, setConfirmationType] = useState<OcrConfirmationType>(null);
@@ -48,49 +49,56 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
   // Error message for error state (PS-08)
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // When a file is chosen from the user's device
-  const handleFilePicked = (fileName: string, fileSize?: number) => {
-    setUploadedFileName(fileName);
-    setUploadedFileSize(fileSize);
+  // When a real file is chosen from the user's device
+  const handleFilePicked = (file: PickedImageFile) => {
+    setSelectedFile(file);
+    setErrorMessage(null);
     setCurrentStep('processing');
   };
 
-  // Simulate OCR Processing and Fact-Check Verification
+  // Call real backend POST /api/ocr/import (Supabase Storage + Gemini OCR)
   useEffect(() => {
-    if (currentStep !== 'processing') return;
+    if (currentStep !== 'processing' || !selectedFile) return;
 
     let isMounted = true;
-    const timer = setTimeout(async () => {
-      // Fact-check if the uploaded picture consists of a schedule
-      const check = await factCheckScheduleImage(
-        uploadedFileName || 'timetable.png',
-        uploadedFileSize
-      );
+
+    (async () => {
+      const result = await scheduleService.importTimetableImage(selectedFile);
 
       if (!isMounted) return;
 
-      if (!check.isSchedule) {
+      if (!result.success || !result.isSchedule) {
         setErrorMessage(
-          check.rejectionReason ||
-            'The uploaded picture does not consist of a class schedule. Please upload a clear photo of your Certificate of Registration (COR) or timetable.'
+          result.errorMessage ||
+            'The uploaded picture could not be verified as a class schedule. Please upload a clear photo of your Certificate of Registration (COR) or timetable.'
         );
         setCurrentStep('error');
-      } else {
-        if (check.extractedEntries && check.extractedEntries.length > 0) {
-          setExtractedEntries(check.extractedEntries);
-        }
-        setCurrentStep('review');
+        return;
       }
-    }, 1800);
+
+      if (result.entries.length === 0) {
+        setErrorMessage(
+          'No class blocks could be detected in this timetable image. Please try a clearer, higher-resolution photo.'
+        );
+        setCurrentStep('error');
+        return;
+      }
+
+      setExtractedEntries(result.entries);
+      setCurrentStep('review');
+    })();
 
     return () => {
       isMounted = false;
-      clearTimeout(timer);
     };
-  }, [currentStep, uploadedFileName, uploadedFileSize]);
+  }, [currentStep, selectedFile]);
 
   // Review table actions (PS-07 -> PS-08 confirmation)
   const handleConfirmAndSavePress = () => {
+    if (extractedEntries.length === 0) {
+      setErrorMessage('Add at least one schedule entry before saving.');
+      return;
+    }
     setConfirmationType('save');
   };
 
@@ -98,10 +106,28 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
     setConfirmationType('discard');
   };
 
-  // Confirmation modal callbacks (PS-08)
-  const handleModalConfirm = () => {
+  // Confirmation modal callbacks (PS-08) — persists confirmed entries to POST /api/schedules
+  const handleModalConfirm = async () => {
     if (confirmationType === 'save') {
       setConfirmationType(null);
+      setIsSaving(true);
+
+      const saveResult = await scheduleService.saveConfirmedOcrEntries(
+        extractedEntries
+      );
+
+      setIsSaving(false);
+
+      if (saveResult.savedCount === 0) {
+        setErrorMessage(
+          saveResult.errors[0] ||
+            'Failed to save extracted schedule entries. Please verify each entry has a valid day and time range.'
+        );
+        setCurrentStep('error');
+        return;
+      }
+
+      setSavedCount(saveResult.savedCount);
       if (onImportSuccess) {
         onImportSuccess(extractedEntries);
       }
@@ -109,7 +135,9 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
     } else if (confirmationType === 'discard') {
       setConfirmationType(null);
       setCurrentStep('upload');
-      setUploadedFileName(null);
+      setSelectedFile(null);
+      setExtractedEntries([]);
+      setErrorMessage(null);
     }
   };
 
@@ -120,7 +148,8 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
   // Error recovery (PS-08)
   const handleTryAgain = () => {
     setErrorMessage(null);
-    setUploadedFileName(null);
+    setSelectedFile(null);
+    setExtractedEntries([]);
     setCurrentStep('upload');
   };
 
@@ -131,11 +160,15 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
         <View style={styles.profileBackgroundHeader}>
           {/* Avatar Circle */}
           <View style={styles.avatarCircle}>
-            <View style={styles.avatarInner} />
+            <Text style={styles.avatarInitialsText}>
+              {userProfile.initials || 'U'}
+            </Text>
           </View>
 
           {/* Profile Name */}
-          <Text style={styles.profileNameText}>Profile Name</Text>
+          <Text style={styles.profileNameText}>
+            {userProfile.fullName || userProfile.username || 'My Profile'}
+          </Text>
 
           {/* 4 Quick Action Buttons */}
           <View style={styles.quickActionsRow}>
@@ -197,54 +230,65 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
             contentContainerStyle={styles.sheetScrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Step 1 & 2: Upload or Processing State (PS-06) */}
-            {(currentStep === 'upload' || currentStep === 'processing') && (
-              <OcrUploadSection
-                isProcessing={currentStep === 'processing'}
-                uploadedFileName={uploadedFileName}
-                onFilePicked={handleFilePicked}
-                onCancel={onClose}
-              />
-            )}
+            {isSaving ? (
+              <View style={styles.savingOverlay}>
+                <ActivityIndicator size="large" color="#121A14" />
+                <Text style={styles.savingText}>
+                  Saving confirmed schedule blocks to your account...
+                </Text>
+              </View>
+            ) : (
+              <>
+                {/* Step 1 & 2: Upload or Processing State (PS-06) */}
+                {(currentStep === 'upload' || currentStep === 'processing') && (
+                  <OcrUploadSection
+                    isProcessing={currentStep === 'processing'}
+                    uploadedFileName={selectedFile?.name || null}
+                    onFilePicked={handleFilePicked}
+                    onCancel={onClose}
+                  />
+                )}
 
-            {/* Step 3: Review Extracted Schedule Entries (PS-07) */}
-            {currentStep === 'review' && (
-              <OcrReviewTable
-                entries={extractedEntries}
-                onUpdateEntries={setExtractedEntries}
-                onConfirmAndSave={handleConfirmAndSavePress}
-                onDiscardImport={handleDiscardImportPress}
-              />
-            )}
+                {/* Step 3: Review Extracted Schedule Entries (PS-07) */}
+                {currentStep === 'review' && (
+                  <OcrReviewTable
+                    entries={extractedEntries}
+                    onUpdateEntries={setExtractedEntries}
+                    onConfirmAndSave={handleConfirmAndSavePress}
+                    onDiscardImport={handleDiscardImportPress}
+                  />
+                )}
 
-            {/* Step 4: Success State (PS-08) */}
-            {currentStep === 'success' && (
-              <OcrResultScreen
-                isSuccess={true}
-                importedCount={extractedEntries.length}
-                onViewMySchedule={onViewMySchedule}
-                onBackToHome={() => {
-                  if (onBackToHome) {
-                    onBackToHome();
-                  } else {
-                    onClose();
-                  }
-                }}
-                onTryAgain={handleTryAgain}
-                onCancel={onClose}
-              />
-            )}
+                {/* Step 4: Success State (PS-08) */}
+                {currentStep === 'success' && (
+                  <OcrResultScreen
+                    isSuccess={true}
+                    importedCount={savedCount || extractedEntries.length}
+                    onViewMySchedule={onViewMySchedule}
+                    onBackToHome={() => {
+                      if (onBackToHome) {
+                        onBackToHome();
+                      } else {
+                        onClose();
+                      }
+                    }}
+                    onTryAgain={handleTryAgain}
+                    onCancel={onClose}
+                  />
+                )}
 
-            {/* Step 5: Error State (PS-08) */}
-            {currentStep === 'error' && (
-              <OcrResultScreen
-                isSuccess={false}
-                errorMessage={errorMessage || undefined}
-                onViewMySchedule={onViewMySchedule}
-                onBackToHome={onClose}
-                onTryAgain={handleTryAgain}
-                onCancel={onClose}
-              />
+                {/* Step 5: Error State (PS-08) */}
+                {currentStep === 'error' && (
+                  <OcrResultScreen
+                    isSuccess={false}
+                    errorMessage={errorMessage || undefined}
+                    onViewMySchedule={onViewMySchedule}
+                    onBackToHome={onClose}
+                    onTryAgain={handleTryAgain}
+                    onCancel={onClose}
+                  />
+                )}
+              </>
             )}
           </ScrollView>
         </View>
@@ -265,7 +309,7 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.cream,
-    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 0) : 0,
+    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0,
   },
   container: {
     flex: 1,
@@ -288,11 +332,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  avatarInner: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 41,
-    backgroundColor: COLORS.white,
+  avatarInitialsText: {
+    fontFamily: FONTS.bold,
+    fontSize: 28,
+    color: '#121A14',
   },
   profileNameText: {
     fontFamily: FONTS.bold,
@@ -361,10 +404,24 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
   },
   sheetScrollView: {
-    flex: 1,
+    flexShrink: 1,
   },
   sheetScrollContent: {
     flexGrow: 1,
     paddingBottom: 24,
+  },
+  savingOverlay: {
+    flex: 1,
+    minHeight: 300,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 14,
+  },
+  savingText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: '#121A14',
+    textAlign: 'center',
   },
 });

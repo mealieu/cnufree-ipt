@@ -8,6 +8,7 @@ import {
   ProfileService,
 } from '../services/profile.service';
 import {
+  deleteAccountSchema,
   normalizeVisibilityOption,
   updateNotificationPreferencesSchema,
   updateProfileSchema,
@@ -319,5 +320,59 @@ describe('[BE-04] HTTP Integration - Endpoint & Route Protection Tests', () => {
     const body = (await res.json()) as any;
     assert.equal(body.success, false);
     assert.equal(body.error.code, 'PROFILE_NOT_FOUND');
+  });
+
+  it('DELETE /api/profile should return 401 UNAUTHORIZED without token', async () => {
+    const res = await fetch(`${baseUrl}/api/profile`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(res.status, 401);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, 'UNAUTHORIZED');
+  });
+
+  it('deleteAccountSchema should require explicit confirmation', () => {
+    assert.doesNotThrow(() => deleteAccountSchema.parse({ confirm: true }));
+    assert.doesNotThrow(() =>
+      deleteAccountSchema.parse({ confirmation: 'DELETE' })
+    );
+    assert.throws(() => deleteAccountSchema.parse({}));
+    assert.throws(() => deleteAccountSchema.parse({ confirm: false }));
+  });
+
+  it('ProfileService.deleteAccount should clean up storage and delete user strictly by verified userId', async () => {
+    let removedPaths: string[] = [];
+    let deletedAuthUserId = '';
+
+    const mockAdmin = {
+      storage: {
+        from: () => ({
+          list: async () => ({
+            data: [{ name: 'sample.png' }],
+            error: null,
+          }),
+          remove: async (paths: string[]) => {
+            removedPaths = paths;
+            return { data: [], error: null };
+          },
+        }),
+      },
+      auth: {
+        admin: {
+          deleteUser: async (uid: string) => {
+            deletedAuthUserId = uid;
+            return { data: { user: null }, error: null };
+          },
+        },
+      },
+    } as any;
+
+    const result = await ProfileService.deleteAccount('user-del-1', mockAdmin);
+    assert.equal(result.deletedUserId, 'user-del-1');
+    assert.deepEqual(removedPaths, ['user-del-1/sample.png']);
+    assert.equal(deletedAuthUserId, 'user-del-1');
   });
 });

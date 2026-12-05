@@ -1,6 +1,10 @@
 import React from 'react';
 import { AddEditScheduleEntryModal } from '../personalSchedule/AddEditScheduleEntryModal';
 import { ScheduleEntryFormData } from '../../types/personalSchedule';
+import {
+  getTodayDayKey,
+  getTodayFormattedDate,
+} from '../../services/scheduleService';
 
 export interface AddScheduleModalProps {
   visible: boolean;
@@ -41,8 +45,8 @@ export const AddScheduleModal: React.FC<AddScheduleModalProps> = ({
   return (
     <AddEditScheduleEntryModal
       visible={visible}
-      selectedDayKey="sat" // Matches Figma wireframe default (Saturday, 24 / 10 / 2026)
-      initialDate="24 / 10 / 2026"
+      selectedDayKey={getTodayDayKey()}
+      initialDate={getTodayFormattedDate()}
       onClose={onClose}
       onSave={handleSave}
     />

@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,23 @@ import {
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { UploadCloudIcon, RadialSpokeSpinner } from './OcrIcons';
+import { PickedImageFile } from '../../services/scheduleService';
+
+const ALLOWED_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+];
+
+const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 interface OcrUploadSectionProps {
   isProcessing: boolean;
   uploadedFileName?: string | null;
-  onFilePicked: (fileName: string, fileSize?: number) => void;
+  onFilePicked: (file: PickedImageFile) => void;
   onCancel: () => void;
 }
 
@@ -23,37 +35,76 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
   onFilePicked,
   onCancel,
 }) => {
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const validateSelectedFile = (file: File): string | null => {
+    if (file.size <= 0) {
+      return 'The selected file is empty. Please choose a valid timetable image.';
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      return `File is too large (${sizeMb} MB). Maximum supported image size is 10 MB.`;
+    }
+    const extMatch = file.name.match(/\.([a-zA-Z0-9]+)$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : '';
+    const mime = (file.type || '').toLowerCase();
+
+    if (
+      !ALLOWED_IMAGE_EXTENSIONS.includes(ext) ||
+      (mime && !ALLOWED_IMAGE_MIME_TYPES.includes(mime))
+    ) {
+      return `Unsupported file format ("${file.name}"). Please upload a JPEG, PNG, WebP, or HEIC timetable image.`;
+    }
+    return null;
+  };
+
   // Trigger file selection from user's device
   const handleUploadPress = () => {
     if (isProcessing) return;
+    setValidationError(null);
 
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      // Create hidden HTML input to trigger device file picker
       const fileInput = document.createElement('input');
       fileInput.type = 'file';
-      fileInput.accept = 'image/*,.pdf';
+      fileInput.accept =
+        'image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif';
       fileInput.style.display = 'none';
 
-      fileInput.onchange = (event: Event) => {
-        const target = event.target as HTMLInputElement;
-        const file = target?.files?.[0];
-        if (file) {
-          onFilePicked(file.name, file.size);
-        }
-        document.body.removeChild(fileInput);
-      };
-
-      fileInput.oncancel = () => {
+      const cleanupInput = () => {
         if (document.body.contains(fileInput)) {
           document.body.removeChild(fileInput);
         }
       };
 
+      fileInput.onchange = (event: Event) => {
+        const target = event.target as HTMLInputElement;
+        const file = target?.files?.[0];
+        cleanupInput();
+
+        if (!file) return;
+
+        const err = validateSelectedFile(file);
+        if (err) {
+          setValidationError(err);
+          return;
+        }
+
+        onFilePicked({
+          name: file.name,
+          size: file.size,
+          type: file.type || 'image/png',
+          webFile: file,
+        });
+      };
+
+      fileInput.oncancel = cleanupInput;
+
       document.body.appendChild(fileInput);
       fileInput.click();
     } else {
-      // Fallback for native/headless environment: simulate device schedule file upload
-      onFilePicked('Device_Schedule_COR.png');
+      setValidationError(
+        'Native gallery image picking requires a native image picker module. Please use the web app or add schedule blocks manually.'
+      );
     }
   };
 
@@ -62,12 +113,22 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
       {/* ================= CENTER: 12-SPOKE RADIAL SPINNER (MATCH FIGMA PS-06) ================= */}
       <View style={styles.centerSpinnerArea}>
         <RadialSpokeSpinner size={78} color="#121A14" isProcessing={isProcessing} />
-        {isProcessing && (
+        {isProcessing ? (
           <Text style={styles.processingText}>
             {uploadedFileName
-              ? `Fact-checking & extracting ${uploadedFileName}...`
-              : 'Fact-checking & extracting schedule...'}
+              ? `Uploading & extracting ${uploadedFileName} with Gemini OCR...`
+              : 'Uploading & extracting schedule with Gemini OCR...'}
           </Text>
+        ) : (
+          <Text style={styles.helperText}>
+            Upload a clear photo or screenshot of your timetable (JPEG, PNG, WebP, or HEIC, up to 10 MB).
+          </Text>
+        )}
+
+        {validationError && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorBannerText}>{validationError}</Text>
+          </View>
         )}
       </View>
 
@@ -98,6 +159,7 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
           style={styles.cancelButton}
           onPress={onCancel}
           activeOpacity={0.8}
+          disabled={isProcessing}
           accessibilityRole="button"
           accessibilityLabel="Cancel"
         >
@@ -122,7 +184,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 40,
+    paddingVertical: 32,
   },
   processingText: {
     fontFamily: FONTS.medium,
@@ -130,6 +192,32 @@ const styles = StyleSheet.create({
     color: '#213223',
     marginTop: 18,
     textAlign: 'center',
+  },
+  helperText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: '#1F3021',
+    marginTop: 16,
+    textAlign: 'center',
+    lineHeight: 18,
+    paddingHorizontal: 10,
+  },
+  errorBanner: {
+    marginTop: 14,
+    backgroundColor: '#FDE8E8',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E5989B',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    width: '100%',
+  },
+  errorBannerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#7F1D1D',
+    textAlign: 'center',
+    lineHeight: 17,
   },
   actionsContainer: {
     width: '100%',

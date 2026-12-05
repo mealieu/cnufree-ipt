@@ -145,6 +145,21 @@ export type ProfileIdentifierParams = z.infer<
   typeof profileIdentifierParamsSchema
 >;
 
+export const deleteAccountSchema = z
+  .object({
+    confirm: z.boolean().optional(),
+    confirmation: z.string().trim().optional(),
+  })
+  .refine(
+    (data) => data.confirm === true || data.confirmation === 'DELETE',
+    {
+      message:
+        'Explicit account deletion confirmation is required (set confirm: true or confirmation: "DELETE").',
+    }
+  );
+
+export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>;
+
 /**
  * Normalizes frontend / API visibility aliases to PostgreSQL database constraint values:
  * 'only_me' | 'friends_only' | 'selected_friends'
