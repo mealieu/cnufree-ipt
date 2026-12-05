@@ -109,7 +109,7 @@ export const FriendRequestConfirmModal: React.FC<FriendRequestConfirmModalProps>
               )}
             </TouchableOpacity>
 
-            {/* Secondary Action Button (Decline / Cancel) */}
+            {/* Secondary Action Button (Cancel) */}
             <TouchableOpacity
               style={[styles.secondaryButton, isSubmitting && styles.buttonDisabled]}
               onPress={onCancel}
@@ -118,9 +118,7 @@ export const FriendRequestConfirmModal: React.FC<FriendRequestConfirmModalProps>
               accessibilityRole="button"
               accessibilityLabel="Cancel action"
             >
-              <Text style={styles.secondaryButtonText}>
-                {isAccept ? 'Decline' : 'Cancel'}
-              </Text>
+              <Text style={styles.secondaryButtonText}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </View>
