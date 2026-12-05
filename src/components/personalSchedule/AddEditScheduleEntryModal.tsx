@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Modal,
   View,
@@ -17,15 +17,22 @@ import {
   ScheduleEntryFormData,
 } from '../../types/personalSchedule';
 import {
+  BackendScheduleRecord,
   getTodayDayKey,
   getTodayFormattedDate,
 } from '../../services/scheduleService';
+import {
+  findOverlappingSchedules,
+  parseScheduleTimeToMinutes,
+  resolveCanonicalDayKey,
+} from '../../utils/scheduleOverlap';
 
 export interface AddEditScheduleEntryModalProps {
   visible: boolean;
   initialPeriod?: PersonalSchedulePeriod | null;
   selectedDayKey?: string;
   initialDate?: string;
+  existingSchedules?: BackendScheduleRecord[];
   onClose: () => void;
   onSave: (entry: ScheduleEntryFormData) => void;
 }
@@ -58,41 +65,7 @@ function getCurrentWeekDateForDayKey(targetDayKey: string): string {
 }
 
 function resolveDayKeyFromDateInput(dateStr: string, fallback: string): string {
-  const slashMatch = dateStr.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})$/);
-  let parsed: Date | null = null;
-  if (slashMatch) {
-    const d = parseInt(slashMatch[1], 10);
-    const m = parseInt(slashMatch[2], 10) - 1;
-    const y = parseInt(slashMatch[3], 10);
-    parsed = new Date(y, m, d);
-  } else if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
-    const [y, m, d] = dateStr.trim().split('-').map((n) => parseInt(n, 10));
-    parsed = new Date(y, m - 1, d);
-  }
-  if (!parsed || isNaN(parsed.getTime())) return fallback;
-  const keys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  return keys[parsed.getDay()] || fallback;
-}
-
-function parseTimeMinutes(timeStr: string): number {
-  const raw = timeStr.trim().toUpperCase();
-  const m12 = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
-  if (m12) {
-    let h = parseInt(m12[1], 10);
-    const min = parseInt(m12[2], 10);
-    if (h < 1 || h > 12 || min < 0 || min > 59) return -1;
-    if (m12[3] === 'AM' && h === 12) h = 0;
-    if (m12[3] === 'PM' && h < 12) h += 12;
-    return h * 60 + min;
-  }
-  const m24 = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
-  if (m24) {
-    const h = parseInt(m24[1], 10);
-    const min = parseInt(m24[2], 10);
-    if (h < 0 || h > 23 || min < 0 || min > 59) return -1;
-    return h * 60 + min;
-  }
-  return -1;
+  return resolveCanonicalDayKey({ date: dateStr, dayKey: fallback }) || fallback;
 }
 
 export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps> = ({
@@ -100,6 +73,7 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
   initialPeriod,
   selectedDayKey,
   initialDate,
+  existingSchedules = [],
   onClose,
   onSave,
 }) => {
@@ -136,6 +110,27 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
     }
   }, [visible, initialPeriod, selectedDayKey, initialDate]);
 
+  // Live non-blocking overlap detection against existing backend schedules (PF-QA-05)
+  const overlappingConflicts = useMemo(() => {
+    if (!visible || existingSchedules.length === 0) return [];
+    const resolvedDayKey = resolveDayKeyFromDateInput(date, dayKey);
+    const editingRecord = initialPeriod?.id
+      ? existingSchedules.find((s) => s.id === initialPeriod.id)
+      : undefined;
+    const isEditingRecurring = Boolean(editingRecord && !editingRecord.specificDate);
+    return findOverlappingSchedules(
+      {
+        id: initialPeriod?.id,
+        dayKey: resolvedDayKey,
+        date: isEditingRecurring ? undefined : date.trim() || undefined,
+        startTime,
+        endTime,
+      },
+      existingSchedules,
+      initialPeriod?.id
+    );
+  }, [visible, existingSchedules, date, dayKey, startTime, endTime, initialPeriod?.id]);
+
   const handleSave = () => {
     const trimmedTitle = activityName.trim();
     if (!trimmedTitle) {
@@ -156,8 +151,8 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
       return;
     }
 
-    const startMins = parseTimeMinutes(trimmedStart);
-    const endMins = parseTimeMinutes(trimmedEnd);
+    const startMins = parseScheduleTimeToMinutes(trimmedStart);
+    const endMins = parseScheduleTimeToMinutes(trimmedEnd);
     if (startMins < 0 || endMins < 0) {
       setErrorMessage('Use valid time formats like "8:00 AM" or "14:30".');
       return;
@@ -215,6 +210,32 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
             {errorMessage && (
               <View style={styles.errorBanner}>
                 <Text style={styles.errorBannerText}>{errorMessage}</Text>
+              </View>
+            )}
+
+            {/* Non-Blocking Overlapping Schedule Warning Banner (PF-QA-05) */}
+            {!errorMessage && overlappingConflicts.length > 0 && (
+              <View
+                style={styles.warningBanner}
+                accessibilityRole="alert"
+                accessibilityLabel="Overlapping schedule warning"
+              >
+                <Text style={styles.warningBannerTitle}>
+                  Schedule Overlap Warning
+                </Text>
+                <Text style={styles.warningBannerBody}>
+                  {overlappingConflicts.length === 1
+                    ? 'This schedule overlaps with an existing schedule on the same day:'
+                    : `This schedule overlaps with ${overlappingConflicts.length} existing schedules on the same day:`}
+                </Text>
+                {overlappingConflicts.map((conflict) => (
+                  <Text key={conflict.id} style={styles.warningConflictItem}>
+                    • {conflict.title} ({conflict.timeRange})
+                  </Text>
+                ))}
+                <Text style={styles.warningBannerHint}>
+                  You can still save this schedule — existing schedules will be kept.
+                </Text>
               </View>
             )}
 
@@ -395,9 +416,15 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
                 onPress={handleSave}
                 activeOpacity={0.82}
                 accessibilityRole="button"
-                accessibilityLabel="Save schedule entry"
+                accessibilityLabel={
+                  overlappingConflicts.length > 0
+                    ? 'Save overlapping schedule entry'
+                    : 'Save schedule entry'
+                }
               >
-                <Text style={styles.saveBtnText}>Save</Text>
+                <Text style={styles.saveBtnText}>
+                  {overlappingConflicts.length > 0 ? 'Save Anyway' : 'Save'}
+                </Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -466,6 +493,40 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 12.5,
     color: '#991B1B',
+  },
+  warningBanner: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#D97706',
+    borderWidth: 1.2,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 13,
+    marginBottom: 12,
+  },
+  warningBannerTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: '#92400E',
+    marginBottom: 3,
+  },
+  warningBannerBody: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: '#78350F',
+    marginBottom: 4,
+  },
+  warningConflictItem: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: '#78350F',
+    marginLeft: 4,
+    marginBottom: 2,
+  },
+  warningBannerHint: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: '#92400E',
+    marginTop: 4,
   },
   fieldCard: {
     backgroundColor: '#5A7156',

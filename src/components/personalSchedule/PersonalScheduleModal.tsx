@@ -31,7 +31,21 @@ import { DailyScheduleDetailModal } from './DailyScheduleDetailModal';
 import { WeeklyScheduleGrid } from './WeeklyScheduleGrid';
 import { ConfirmDialogModal } from '../notifications/ConfirmDialogModal';
 import { FeedbackToast } from '../notifications/FeedbackToast';
-import { FeedbackToastConfig } from '../../types/notifications';
+import {
+  FeedbackToastConfig,
+  FeedbackToastVariant,
+} from '../../types/notifications';
+import {
+  findOverlappingSchedules,
+  formatOverlapWarningMessage,
+} from '../../utils/scheduleOverlap';
+
+function formatIsoToDisplayDate(iso?: string | null): string | undefined {
+  if (!iso) return undefined;
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return undefined;
+  return `${match[3]} / ${match[2]} / ${match[1]}`;
+}
 
 export interface PersonalScheduleModalProps {
   visible: boolean;
@@ -119,7 +133,11 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
   const [toast, setToast] = useState<FeedbackToastConfig | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((title: string, message: string, variant: 'success' | 'error' | 'info' = 'success') => {
+  const showToast = useCallback((
+    title: string,
+    message: string,
+    variant: FeedbackToastVariant = 'success'
+  ) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
     }
@@ -129,9 +147,10 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
       title,
       message,
     });
+    const durationMs = variant === 'warning' ? 5500 : 3200;
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 3200);
+    }, durationMs);
   }, []);
 
   useEffect(() => {
@@ -261,6 +280,26 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
   }, [periodToDelete, showToast]);
 
   const handleSaveEntry = useCallback(async (formData: ScheduleEntryFormData) => {
+    const existingRecord = formData.id
+      ? records.find((r) => r.id === formData.id)
+      : undefined;
+
+    // Detect overlapping schedules on the same day (excluding the edited entry itself)
+    const conflicts = findOverlappingSchedules(
+      {
+        id: formData.id,
+        dayKey: formData.dayKey,
+        date:
+          formData.id && existingRecord && !existingRecord.specificDate
+            ? undefined
+            : formData.date,
+        startTime: formData.startTime,
+        endTime: formData.endTime,
+      },
+      records,
+      formData.id
+    );
+
     if (formData.id) {
       const res = await scheduleService.updateScheduleEntry(formData.id, {
         title: formData.title,
@@ -268,6 +307,9 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
         startTime: formData.startTime,
         endTime: formData.endTime,
         dayKey: formData.dayKey,
+        ...(existingRecord?.specificDate && formData.date
+          ? { specificDate: formData.date }
+          : {}),
         room: formData.room || null,
         notes: formData.notes || null,
       });
@@ -276,7 +318,15 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
         setRecords((prev) =>
           prev.map((r) => (r.id === formData.id ? res.schedule! : r))
         );
-        showToast('Schedule Entry Updated', `Updated "${formData.title}".`);
+        if (conflicts.length > 0) {
+          showToast(
+            'Updated with Schedule Overlap',
+            formatOverlapWarningMessage(conflicts, formData.title),
+            'warning'
+          );
+        } else {
+          showToast('Schedule Entry Updated', `Updated "${formData.title}".`);
+        }
       } else {
         showToast(
           'Update Failed',
@@ -292,10 +342,18 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
 
       if (res.success && res.schedule) {
         setRecords((prev) => [...prev, res.schedule!]);
-        showToast(
-          'Schedule Entry Added',
-          `Added "${formData.title}" to ${formData.dayKey.toUpperCase()}.`
-        );
+        if (conflicts.length > 0) {
+          showToast(
+            'Saved with Schedule Overlap',
+            formatOverlapWarningMessage(conflicts, formData.title),
+            'warning'
+          );
+        } else {
+          showToast(
+            'Schedule Entry Added',
+            `Added "${formData.title}" to ${formData.dayKey.toUpperCase()}.`
+          );
+        }
       } else {
         showToast(
           'Add Failed',
@@ -304,7 +362,7 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
         );
       }
     }
-  }, [showToast]);
+  }, [records, showToast]);
 
   return (
     <Modal
@@ -691,6 +749,14 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
           visible={isEditModalOpen}
           initialPeriod={periodToEdit}
           selectedDayKey={selectedDayKey}
+          initialDate={
+            periodToEdit
+              ? formatIsoToDisplayDate(
+                  records.find((r) => r.id === periodToEdit.id)?.specificDate
+                )
+              : undefined
+          }
+          existingSchedules={records}
           onClose={() => setIsEditModalOpen(false)}
           onSave={handleSaveEntry}
         />

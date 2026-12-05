@@ -19,7 +19,14 @@ import {
   GroupOptionItem,
   profileService,
 } from '../services/profileService';
-import { scheduleService } from '../services/scheduleService';
+import {
+  BackendScheduleRecord,
+  scheduleService,
+} from '../services/scheduleService';
+import {
+  findOverlappingSchedules,
+  formatOverlapWarningMessage,
+} from '../utils/scheduleOverlap';
 import { API_BASE_URL } from '../config/api';
 import { ProfileQuickActions } from '../components/profile/ProfileQuickActions';
 import { ProfileSettingsSection } from '../components/profile/ProfileSettingsSection';
@@ -82,8 +89,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
   const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-  const [feedbackVariant, setFeedbackVariant] = useState<'info' | 'error'>('info');
+  const [feedbackVariant, setFeedbackVariant] = useState<'info' | 'warning' | 'error'>('info');
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [userSchedules, setUserSchedules] = useState<BackendScheduleRecord[]>([]);
 
   // Live friends & groups for Visibility & Group Permissions modals
   const [connectedFriends, setConnectedFriends] = useState<FriendOptionItem[]>([]);
@@ -121,15 +129,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showFeedback = useCallback(
-    (msg: string, variant: 'info' | 'error' = 'info') => {
+    (msg: string, variant: 'info' | 'warning' | 'error' = 'info') => {
       if (feedbackTimerRef.current) {
         clearTimeout(feedbackTimerRef.current);
       }
       setFeedbackVariant(variant);
       setFeedbackMessage(msg);
+      const durationMs = variant === 'warning' ? 5500 : 3600;
       feedbackTimerRef.current = setTimeout(() => {
         setFeedbackMessage(null);
-      }, 3600);
+      }, durationMs);
     },
     []
   );
@@ -143,19 +152,31 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     };
   }, []);
 
-  // Hydrate live profile, settings, friends/groups, and notification badge from backend
+  const refreshUserSchedules = useCallback(async () => {
+    const schedRes = await scheduleService.fetchMySchedules();
+    if (schedRes.success) {
+      setUserSchedules(schedRes.schedules);
+    }
+    return schedRes;
+  }, []);
+
+  // Hydrate live profile, settings, friends/groups, schedules, and notification badge from backend
   const hydrateProfileData = useCallback(async () => {
     setIsLoadingProfile(true);
     setProfileLoadError(null);
 
-    const [profileRes, connections] = await Promise.all([
+    const [profileRes, connections, schedRes] = await Promise.all([
       profileService.fetchMyProfile(),
       profileService.fetchFriendsAndGroups(),
+      scheduleService.fetchMySchedules(),
     ]);
 
     setIsLoadingProfile(false);
     setConnectedFriends(connections.friends);
     setFriendGroups(connections.groups);
+    if (schedRes.success) {
+      setUserSchedules(schedRes.schedules);
+    }
 
     if (profileRes.success && profileRes.data) {
       setUserProfile(profileRes.data.profile);
@@ -224,6 +245,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         setIsMyScheduleVisible(true);
         break;
       case 'add_schedule':
+        refreshUserSchedules();
         setIsAddScheduleVisible(true);
         break;
       case 'import_schedule':
@@ -370,15 +392,33 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   const handleAddScheduleSave = async (entry: ScheduleEntryFormData) => {
+    const conflicts = findOverlappingSchedules(
+      {
+        dayKey: entry.dayKey,
+        date: entry.date,
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+      },
+      userSchedules
+    );
+
     const res = await scheduleService.createScheduleEntry({
       ...entry,
       source: 'manual',
     });
 
-    if (res.success) {
-      showFeedback(
-        `Saved "${entry.title}" (${entry.startTime} – ${entry.endTime}) to your schedule!`
-      );
+    if (res.success && res.schedule) {
+      setUserSchedules((prev) => [...prev, res.schedule!]);
+      if (conflicts.length > 0) {
+        showFeedback(
+          `Schedule Overlap Warning: ${formatOverlapWarningMessage(conflicts, entry.title)}`,
+          'warning'
+        );
+      } else {
+        showFeedback(
+          `Saved "${entry.title}" (${entry.startTime} – ${entry.endTime}) to your schedule!`
+        );
+      }
     } else {
       showFeedback(
         res.error || 'Could not save schedule entry to your schedule.',
@@ -474,9 +514,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 feedbackVariant === 'error' && {
                   backgroundColor: '#9E2424',
                 },
+                feedbackVariant === 'warning' && {
+                  backgroundColor: '#FEF3C7',
+                  borderWidth: 1.2,
+                  borderColor: '#D97706',
+                },
               ]}
+              accessibilityRole="alert"
             >
-              <Text style={styles.toastText}>{feedbackMessage}</Text>
+              <Text
+                style={[
+                  styles.toastText,
+                  feedbackVariant === 'warning' && { color: '#78350F' },
+                ]}
+              >
+                {feedbackMessage}
+              </Text>
             </View>
           )}
 
@@ -541,6 +594,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       {/* 4. Add Schedule Block Modal (PS-05) */}
       <AddScheduleModal
         visible={isAddScheduleVisible}
+        existingSchedules={userSchedules}
         onClose={() => setIsAddScheduleVisible(false)}
         onSave={handleAddScheduleSave}
       />
@@ -550,6 +604,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         visible={isImportScheduleVisible}
         onClose={() => setIsImportScheduleVisible(false)}
         onImported={(entries) => {
+          refreshUserSchedules();
           const count = entries?.length ?? 0;
           showFeedback(
             count > 0
@@ -606,7 +661,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       {/* 10. Personal Daily & Weekly Schedule Modal (PS-03 / PS-04) */}
       <PersonalScheduleModal
         visible={isMyScheduleVisible}
-        onClose={() => setIsMyScheduleVisible(false)}
+        onClose={() => {
+          setIsMyScheduleVisible(false);
+          refreshUserSchedules();
+        }}
         onNavigateTab={onNavigateTab}
       />
 

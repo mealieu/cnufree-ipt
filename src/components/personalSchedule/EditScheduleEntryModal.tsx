@@ -4,12 +4,14 @@ import {
   AddEditScheduleEntryModalProps,
 } from './AddEditScheduleEntryModal';
 import { PersonalSchedulePeriod, ScheduleEntryFormData } from '../../types/personalSchedule';
+import { BackendScheduleRecord } from '../../services/scheduleService';
 
 export interface EditScheduleEntryModalProps {
   visible: boolean;
   initialPeriod?: PersonalSchedulePeriod | null;
   selectedDayKey?: string;
   initialDate?: string;
+  existingSchedules?: BackendScheduleRecord[];
   onClose: () => void;
   onSave: (entry: ScheduleEntryFormData) => void;
 }

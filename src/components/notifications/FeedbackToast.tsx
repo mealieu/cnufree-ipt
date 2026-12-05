@@ -19,7 +19,8 @@ export const FeedbackToast: React.FC<FeedbackToastProps> = ({
     return null;
   }
 
-  const isError = toast.variant === 'error' || toast.variant === 'warning';
+  const isError = toast.variant === 'error';
+  const isWarning = toast.variant === 'warning';
 
   return (
     <View style={styles.toastWrapper} pointerEvents="box-none">
@@ -27,6 +28,7 @@ export const FeedbackToast: React.FC<FeedbackToastProps> = ({
         style={[
           styles.toastContainer,
           isError && styles.toastContainerError,
+          isWarning && styles.toastContainerWarning,
         ]}
         onPress={onDismiss}
         activeOpacity={0.9}
@@ -38,10 +40,18 @@ export const FeedbackToast: React.FC<FeedbackToastProps> = ({
           style={[
             styles.iconCircle,
             isError && styles.iconCircleError,
+            isWarning && styles.iconCircleWarning,
           ]}
         >
-          {isError ? (
-            <Text style={styles.exclamationText}>!</Text>
+          {isError || isWarning ? (
+            <Text
+              style={[
+                styles.exclamationText,
+                isWarning && styles.exclamationTextWarning,
+              ]}
+            >
+              !
+            </Text>
           ) : (
             <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
               <Path
@@ -60,7 +70,13 @@ export const FeedbackToast: React.FC<FeedbackToastProps> = ({
           <Text style={styles.titleText} numberOfLines={1}>
             {toast.title}
           </Text>
-          <Text style={styles.messageText} numberOfLines={2}>
+          <Text
+            style={[
+              styles.messageText,
+              isWarning && styles.messageTextWarning,
+            ]}
+            numberOfLines={isWarning ? 3 : 2}
+          >
             {toast.message}
           </Text>
         </View>
@@ -108,6 +124,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#5C2323',
     borderColor: '#A84848',
   },
+  toastContainerWarning: {
+    backgroundColor: '#5C3B0C',
+    borderColor: '#D99B26',
+  },
   iconCircle: {
     width: 30,
     height: 30,
@@ -120,10 +140,16 @@ const styles = StyleSheet.create({
   iconCircleError: {
     backgroundColor: '#FADBD8',
   },
+  iconCircleWarning: {
+    backgroundColor: '#FEF3C7',
+  },
   exclamationText: {
     fontFamily: FONTS.bold,
     fontSize: 16,
     color: '#8E2424',
+  },
+  exclamationTextWarning: {
+    color: '#92400E',
   },
   textColumn: {
     flex: 1,
@@ -140,5 +166,8 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#DCECE2',
     marginTop: 1,
+  },
+  messageTextWarning: {
+    color: '#FEF3C7',
   },
 });

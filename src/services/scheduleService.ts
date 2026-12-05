@@ -414,6 +414,7 @@ class ScheduleServiceImpl {
       startTime: string;
       endTime: string;
       dayKey: string;
+      specificDate: string | null;
       isBusy: boolean;
       room: string | null;
       notes: string | null;

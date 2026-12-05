@@ -2,12 +2,14 @@ import React from 'react';
 import { AddEditScheduleEntryModal } from '../personalSchedule/AddEditScheduleEntryModal';
 import { ScheduleEntryFormData } from '../../types/personalSchedule';
 import {
+  BackendScheduleRecord,
   getTodayDayKey,
   getTodayFormattedDate,
 } from '../../services/scheduleService';
 
 export interface AddScheduleModalProps {
   visible: boolean;
+  existingSchedules?: BackendScheduleRecord[];
   onClose: () => void;
   onAdded?: (activity: {
     title: string;
@@ -26,6 +28,7 @@ export interface AddScheduleModalProps {
  */
 export const AddScheduleModal: React.FC<AddScheduleModalProps> = ({
   visible,
+  existingSchedules = [],
   onClose,
   onAdded,
   onSave,
@@ -47,6 +50,7 @@ export const AddScheduleModal: React.FC<AddScheduleModalProps> = ({
       visible={visible}
       selectedDayKey={getTodayDayKey()}
       initialDate={getTodayFormattedDate()}
+      existingSchedules={existingSchedules}
       onClose={onClose}
       onSave={handleSave}
     />
