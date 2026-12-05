@@ -31,6 +31,7 @@ import { BottomNavBar } from '../components/navigation/BottomNavBar';
 export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   onBack,
   onNavigateTab,
+  notificationBadgeCount = 0,
   initialQuery = '',
   sentRequests,
   sentCount,
@@ -631,7 +632,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={notificationBadgeCount}
       />
     </SafeAreaView>
   );

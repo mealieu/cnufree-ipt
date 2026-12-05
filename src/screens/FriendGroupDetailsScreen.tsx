@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { FriendGroup, FriendGroupItem, Friend } from '../types/friends';
+import { TabId } from '../types/navigation';
 import { friendsService } from '../services/friendsService';
 
 interface FriendGroupDetailsScreenProps {
@@ -12,6 +13,8 @@ interface FriendGroupDetailsScreenProps {
   existingGroupNames?: string[];
   onGroupUpdated?: (updatedGroup: FriendGroupItem) => void;
   onGroupDeleted?: (deletedGroupId: string, deletedName?: string) => void;
+  onNavigateTab?: (tab: TabId) => void;
+  notificationBadgeCount?: number;
   onBack: () => void;
 }
 
@@ -21,6 +24,8 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   existingGroupNames = [],
   onGroupUpdated,
   onGroupDeleted,
+  onNavigateTab,
+  notificationBadgeCount = 0,
   onBack 
 }) => {
   const [groupName, setGroupName] = useState(group.name);
@@ -274,10 +279,16 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       </ScrollView>
 
       {/* BOTTOM NAV */}
-      <BottomNavBar 
-        activeTab="friends" 
-        onTabChange={() => {}} 
-        notificationBadgeCount={0} 
+      <BottomNavBar
+        activeTab="friends"
+        onTabChange={(tab) => {
+          if (tab === 'friends') {
+            onBack();
+          } else {
+            onNavigateTab?.(tab);
+          }
+        }}
+        notificationBadgeCount={notificationBadgeCount}
       />
 
       {/* --- MODALS --- */}

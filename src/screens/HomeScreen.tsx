@@ -300,7 +300,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
 
   // Sub-tab screens
   if (activeTab === 'friends') {
-    return <FriendsScreen onNavigateTab={(tab) => setActiveTab(tab)} />;
+    return (
+      <FriendsScreen
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        notificationBadgeCount={unreadNotificationCount}
+      />
+    );
   }
 
   if (activeTab === 'shared') {

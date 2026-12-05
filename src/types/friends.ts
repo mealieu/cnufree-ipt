@@ -125,6 +125,7 @@ export interface FriendGroupsSectionProps {
  */
 export interface FriendsScreenProps {
   onNavigateTab?: (tab: TabId) => void;
+  notificationBadgeCount?: number;
   onViewFriendSchedule?: (friend: FriendAvailability) => void;
   onOpenFindFriends?: () => void;
   onOpenViewAllFriends?: () => void;
@@ -145,6 +146,7 @@ export interface ReceivedFriendRequestsScreenProps {
   connectedFriends?: ConnectedFriend[];
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
+  notificationBadgeCount?: number;
   onAcceptRequest?: (requestId: string, newConnectedFriend?: ConnectedFriend) => void;
   onDeclineRequest?: (requestId: string) => void;
   onCancelSentRequest?: (requestId: string) => void | Promise<void>;
@@ -172,6 +174,7 @@ export interface FriendRequestConfirmModalProps {
 export interface FriendSearchScreenProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
+  notificationBadgeCount?: number;
   initialQuery?: string;
   sentRequests?: FriendRequestItem[];
   sentCount?: number;

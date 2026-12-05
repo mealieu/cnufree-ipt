@@ -69,6 +69,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   initialTab = 'received',
   onBack,
   onNavigateTab,
+  notificationBadgeCount = 0,
   onAcceptRequest,
   onDeclineRequest,
   onCancelSentRequest,
@@ -716,7 +717,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
       <BottomNavBar
         activeTab="friends"
         onTabChange={handleBottomTabChange}
-        notificationBadgeCount={0}
+        notificationBadgeCount={notificationBadgeCount}
       />
     </SafeAreaView>
   );

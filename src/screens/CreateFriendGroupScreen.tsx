@@ -20,6 +20,7 @@ import { styles } from './CreateFriendGroupScreen.styles';
 export interface CreateFriendGroupScreenProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
+  notificationBadgeCount?: number;
   friends?: (ConnectedFriend | FriendAvailability)[];
   existingGroups?: (FriendGroupItem | FriendGroupOption)[];
   onCreateGroup: (newGroup: {
@@ -31,6 +32,7 @@ export interface CreateFriendGroupScreenProps {
 export const CreateFriendGroupScreen: React.FC<CreateFriendGroupScreenProps> = ({
   onBack,
   onNavigateTab,
+  notificationBadgeCount = 0,
   friends = [],
   existingGroups = [],
   onCreateGroup,
@@ -322,7 +324,7 @@ export const CreateFriendGroupScreen: React.FC<CreateFriendGroupScreenProps> = (
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={notificationBadgeCount}
       />
     </SafeAreaView>
   );

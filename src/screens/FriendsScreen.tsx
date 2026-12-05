@@ -45,6 +45,7 @@ import { FriendGroupDetailsScreen } from './FriendGroupDetailsScreen';
 
 export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   onNavigateTab,
+  notificationBadgeCount = 0,
   onViewFriendSchedule,
   onOpenFindFriends,
   onOpenViewAllFriends,
@@ -494,9 +495,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           setIsViewingAllConnectedList(false);
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={
-          receivedRequests.filter((r) => r.status === 'pending').length
-        }
+        notificationBadgeCount={notificationBadgeCount}
         refreshing={refreshing}
         onRefresh={handleRefresh}
       />
@@ -514,6 +513,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           setIsCreateGroupModalVisible(false);
           onNavigateTab?.(tab);
         }}
+        notificationBadgeCount={notificationBadgeCount}
         onCreateGroup={handleCreateGroup}
       />
     );
@@ -532,7 +532,12 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           setIsFindFriendsOpen(false);
           setSearchQuery('');
         }}
-        onNavigateTab={onNavigateTab}
+        onNavigateTab={(tab) => {
+          setIsFindFriendsOpen(false);
+          setSearchQuery('');
+          onNavigateTab?.(tab);
+        }}
+        notificationBadgeCount={notificationBadgeCount}
         onViewSentRequests={() => {
           setIsFindFriendsOpen(false);
           if (onOpenSentRequests) {
@@ -561,6 +566,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           setIsViewingReceivedScreen(false);
           onNavigateTab?.(tab);
         }}
+        notificationBadgeCount={notificationBadgeCount}
         onAcceptRequest={handleAcceptFriendRequest}
         onDeclineRequest={handleDeclineFriendRequest}
         onCancelSentRequest={handleCancelSentRequest}
@@ -589,6 +595,11 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         existingGroupNames={friendGroups.map((g) => g.name)}
         onGroupUpdated={handleGroupUpdated}
         onGroupDeleted={handleGroupDeleted}
+        onNavigateTab={(tab) => {
+          setSelectedGroup(null);
+          onNavigateTab?.(tab);
+        }}
+        notificationBadgeCount={notificationBadgeCount}
         onBack={() => setSelectedGroup(null)}
       />
     );
@@ -725,7 +736,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         onTabChange={(tab) => {
           onNavigateTab?.(tab);
         }}
-        notificationBadgeCount={0}
+        notificationBadgeCount={notificationBadgeCount}
       />
     </SafeAreaView>
   );
