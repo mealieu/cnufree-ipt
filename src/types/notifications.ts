@@ -45,6 +45,7 @@ export interface NotificationItem {
   actorName: string;
   actorUsername: string;
   actorInitials: string;
+  actorAvatarUrl?: string | null;
   actionText: string; // e.g. "sent you a friend request", "accepted your friend request", "updated her schedule"
   detailText: string; // e.g. "@Lalah · 3 mutual friends", "Free Tue 8:00AM – 10:00AM", "Schedule is private"
   badgeLabel: string; // e.g. "Friend request", "Accepted", "Schedule update", "No access"
@@ -69,6 +70,7 @@ export interface DialogUserPreview {
   username: string;
   mutualFriendsCount?: number;
   initials?: string;
+  avatarUrl?: string | null;
 }
 
 /**

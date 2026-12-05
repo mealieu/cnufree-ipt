@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
+  Image,
   Platform,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -17,11 +18,19 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   onPress,
   onToggleRead,
 }) => {
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [notification.id, notification.actorAvatarUrl]);
+
   const isUnread = !notification.isRead;
   const isNoAccess =
     notification.category === 'no_access' ||
     notification.requestStatus === 'declined' ||
     notification.requestStatus === 'cancelled';
+  const hasAvatar = Boolean(notification.actorAvatarUrl && !avatarFailed);
+  const trimmedInitials = notification.actorInitials?.trim() || '';
 
   return (
     <View
@@ -50,13 +59,28 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
 
         {/* Main Content Area */}
         <View style={styles.cardBody}>
-          {/* Left Avatar Silhouette */}
-          <View style={styles.avatarWrapper}>
-            <UserAvatarSilhouette
-              size={45}
-              color="#6E7771"
-              bgColor="#E6E9E7"
-            />
+          {/* Left Avatar: Profile Picture, Initials, or Silhouette Fallback */}
+          <View
+            style={[
+              styles.avatarWrapper,
+              !hasAvatar && Boolean(trimmedInitials) && styles.avatarInitialsWrapper,
+            ]}
+          >
+            {hasAvatar ? (
+              <Image
+                source={{ uri: notification.actorAvatarUrl! }}
+                style={styles.avatarImage}
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : trimmedInitials ? (
+              <Text style={styles.avatarInitialsText}>{trimmedInitials}</Text>
+            ) : (
+              <UserAvatarSilhouette
+                size={45}
+                color="#6E7771"
+                bgColor="#E6E9E7"
+              />
+            )}
           </View>
 
           {/* Center Info Column */}
@@ -187,6 +211,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  avatarInitialsWrapper: {
+    backgroundColor: '#D6EBDC',
+    borderColor: '#8FB094',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  avatarInitialsText: {
+    fontFamily: FONTS.bold,
+    fontSize: 16,
+    color: COLORS.darkGreen,
   },
   centerColumn: {
     flex: 1,

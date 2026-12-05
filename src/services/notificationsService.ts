@@ -219,6 +219,7 @@ function mapBackendNotification(
     actorName,
     actorUsername,
     actorInitials,
+    actorAvatarUrl: row.actor?.avatarUrl ?? null,
     actionText: row.actionText || row.title || 'sent you an update',
     detailText: row.detailText || actorUsername,
     badgeLabel,

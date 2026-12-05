@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Image,
   Platform,
 } from 'react-native';
 import { COLORS } from '../../constants/colors';
@@ -24,6 +25,15 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [userPreview?.avatarUrl, userPreview?.username]);
+
+  const hasAvatar = Boolean(userPreview?.avatarUrl && !avatarFailed);
+  const trimmedInitials = userPreview?.initials?.trim() || '';
+
   return (
     <Modal
       visible={visible}
@@ -46,12 +56,31 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
 
             {userPreview && (
               <View style={styles.userRow}>
-                <View style={styles.avatarContainer}>
-                  <UserAvatarSilhouette
-                    size={54}
-                    color="#6B756E"
-                    bgColor="#E6E9E7"
-                  />
+                <View
+                  style={[
+                    styles.avatarContainer,
+                    !hasAvatar &&
+                      Boolean(trimmedInitials) &&
+                      styles.avatarInitialsContainer,
+                  ]}
+                >
+                  {hasAvatar ? (
+                    <Image
+                      source={{ uri: userPreview.avatarUrl! }}
+                      style={styles.avatarImage}
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : trimmedInitials ? (
+                    <Text style={styles.avatarInitialsText}>
+                      {trimmedInitials}
+                    </Text>
+                  ) : (
+                    <UserAvatarSilhouette
+                      size={54}
+                      color="#6B756E"
+                      bgColor="#E6E9E7"
+                    />
+                  )}
                 </View>
 
                 <View style={styles.userInfoCol}>
@@ -185,6 +214,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#E6E9E7',
     marginRight: 14,
+  },
+  avatarInitialsContainer: {
+    backgroundColor: '#D6EBDC',
+    borderColor: '#8FB094',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  avatarInitialsText: {
+    fontFamily: FONTS.bold,
+    fontSize: 19,
+    color: COLORS.darkGreen,
   },
   userInfoCol: {
     flex: 1,
