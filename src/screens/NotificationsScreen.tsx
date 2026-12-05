@@ -287,16 +287,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
   // Mark all notifications as read via PATCH /api/notifications/read-all
   const handleMarkAllRead = useCallback(async () => {
-    if (isMarkingAllRead) {
-      return;
-    }
-
-    const errors = validateUserInteractionInput({
-      actionType: 'mark_all_read',
-      unreadCount,
-    });
-    if (errors.length > 0) {
-      setValidationErrors(errors);
+    if (isMarkAllDisabled) {
       return;
     }
 
@@ -327,7 +318,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         setIsMarkingAllRead(false);
       }
     }
-  }, [isMarkingAllRead, unreadCount, showToast]);
+  }, [isMarkAllDisabled, showToast]);
 
   // Resolve a FriendAvailability navigation target from either linkedFriendProfile or live actorId
   const resolveFriendScheduleTarget = useCallback(
@@ -679,6 +670,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                 isMarkAllDisabled && styles.markAllReadButtonDisabled,
               ]}
               onPress={handleMarkAllRead}
+              disabled={isMarkAllDisabled}
               activeOpacity={isMarkAllDisabled ? 1 : 0.78}
               accessibilityRole="button"
               accessibilityLabel="Mark all notifications as read"
