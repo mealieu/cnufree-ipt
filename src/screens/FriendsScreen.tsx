@@ -34,7 +34,6 @@ import { ConnectedFriendsSection } from '../components/friends/ConnectedFriendsS
 import { ConnectedFriendsList } from '../components/friends/ConnectedFriendsList';
 import { PendingRequestsSection } from '../components/friends/PendingRequestsSection';
 import { FriendGroupsSection } from '../components/friends/FriendGroupsSection';
-import { CreateFriendGroupModal } from '../components/friends/CreateFriendGroupModal';
 import { CreateFriendGroupScreen } from './CreateFriendGroupScreen';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { FriendScheduleScreen } from './FriendScheduleScreen';
@@ -60,7 +59,6 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   const [selectedGroup, setSelectedGroup] = useState<FriendGroup | null>(null);
 
   // Section Interactive States
-  const [showAllFriends, setShowAllFriends] = useState<boolean>(false);
   const [isViewingAllConnectedList, setIsViewingAllConnectedList] =
     useState<boolean>(false);
   const [activeRequestPreview, setActiveRequestPreview] =
@@ -227,27 +225,30 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
 
   const handleSelectGroup = useCallback(
     (group: FriendGroupItem) => {
-      if (onOpenManageGroups && isManagingGroups) {
-        onOpenManageGroups(group);
+      if (isManagingGroups) {
+        if (onOpenManageGroups) {
+          onOpenManageGroups(group);
+          return;
+        }
+
+        const resolvedMembers =
+          group.members && group.members.length > 0
+            ? group.members
+            : connectedFriends
+                .filter((f) => group.memberIds.includes(f.id))
+                .map((f) => ({
+                  id: f.id,
+                  fullName: f.name,
+                  username: f.username,
+                }));
+
+        setSelectedGroup({
+          id: group.id,
+          name: group.name,
+          members: resolvedMembers,
+        });
         return;
       }
-
-      const resolvedMembers =
-        group.members && group.members.length > 0
-          ? group.members
-          : connectedFriends
-              .filter((f) => group.memberIds.includes(f.id))
-              .map((f) => ({
-                id: f.id,
-                fullName: f.name,
-                username: f.username,
-              }));
-
-      setSelectedGroup({
-        id: group.id,
-        name: group.name,
-        members: resolvedMembers,
-      });
 
       setSelectedGroupId((prev) => (prev === group.id ? null : group.id));
     },
@@ -324,6 +325,22 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
       name: updatedGroup.name,
       members: updatedGroup.members || [],
     });
+  }, []);
+
+  // Handler for deleting a group after FriendGroupDetailsScreen persists to backend
+  const handleGroupDeleted = useCallback((deletedGroupId: string, deletedName?: string) => {
+    setFriendGroups((prev) => prev.filter((g) => g.id !== deletedGroupId));
+    setConnectedFriends((prev) =>
+      prev.map((f) => ({
+        ...f,
+        groupIds: (f.groupIds || []).filter((id) => id !== deletedGroupId),
+      }))
+    );
+    setSelectedGroupId((prev) => (prev === deletedGroupId ? null : prev));
+    setSelectedGroup(null);
+    if (deletedName) {
+      setFeedbackBanner(`Deleted friend group "${deletedName}".`);
+    }
   }, []);
 
   // Handler for removing a friend via DELETE /api/friends/:friendId
@@ -569,7 +586,9 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           fullName: f.name,
           username: f.username,
         }))}
+        existingGroupNames={friendGroups.map((g) => g.name)}
         onGroupUpdated={handleGroupUpdated}
+        onGroupDeleted={handleGroupDeleted}
         onBack={() => setSelectedGroup(null)}
       />
     );
@@ -670,7 +689,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
                 ? filteredFriends.length
                 : baseConnectedFriends.length
             }
-            showAll={showAllFriends}
+            showAll={false}
             onToggleViewAll={handleToggleViewAllFriends}
             onPressSchedule={handlePressFriendSchedule}
             searchQuery={searchQuery}

@@ -18,7 +18,7 @@ export const FriendGroupsSection: React.FC<FriendGroupsSectionProps> = ({
   onSelectGroup,
   onPressCreateGroup,
 }) => {
-  const visibleGroups = isManaging ? groups : groups.slice(0, 1);
+  const visibleGroups = groups;
 
   return (
     <View style={styles.sectionContainer}>
@@ -68,9 +68,9 @@ export const FriendGroupsSection: React.FC<FriendGroupsSectionProps> = ({
                 <Text style={styles.groupPillText}>{group.name}</Text>
                 {(isManaging || isSelected) && (
                   <Text style={styles.groupPillMeta}>
-                    {isSelected
-                      ? 'Filtering • Tap to clear'
-                      : `${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}`}
+                    {isManaging
+                      ? `Manage • ${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}`
+                      : 'Filtering • Tap to clear'}
                   </Text>
                 )}
               </TouchableOpacity>

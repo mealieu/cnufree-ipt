@@ -9,14 +9,18 @@ import { friendsService } from '../services/friendsService';
 interface FriendGroupDetailsScreenProps {
   group: FriendGroup;
   connectedFriends?: Friend[];
+  existingGroupNames?: string[];
   onGroupUpdated?: (updatedGroup: FriendGroupItem) => void;
+  onGroupDeleted?: (deletedGroupId: string, deletedName?: string) => void;
   onBack: () => void;
 }
 
 export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> = ({ 
   group, 
   connectedFriends = [],
+  existingGroupNames = [],
   onGroupUpdated,
+  onGroupDeleted,
   onBack 
 }) => {
   const [groupName, setGroupName] = useState(group.name);
@@ -27,9 +31,11 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   // Modal States
   const [isRenameModalVisible, setRenameModalVisible] = useState(false);
   const [renameInput, setRenameInput] = useState(groupName);
+  const [renameError, setRenameError] = useState<string | null>(null);
   
   const [memberToRemove, setMemberToRemove] = useState<Friend | null>(null);
   const [isAddModalVisible, setAddModalVisible] = useState(false);
+  const [isDeleteModalVisible, setDeleteModalVisible] = useState(false);
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -50,13 +56,34 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   );
 
   const handleConfirmRename = async () => {
+    if (isSubmitting) return;
     const trimmed = renameInput.trim();
-    if (trimmed.length === 0 || isSubmitting) {
-      setRenameModalVisible(false);
+
+    if (!trimmed) {
+      setRenameError('Group name cannot be empty.');
+      return;
+    }
+    if (trimmed.length < 2) {
+      setRenameError('Group name must be at least 2 characters.');
+      return;
+    }
+    if (trimmed.length > 30) {
+      setRenameError('Group name must not exceed 30 characters.');
+      return;
+    }
+
+    const isDuplicate = existingGroupNames.some(
+      (name) =>
+        name.trim().toLowerCase() === trimmed.toLowerCase() &&
+        name.trim().toLowerCase() !== groupName.trim().toLowerCase()
+    );
+    if (isDuplicate) {
+      setRenameError('A friend group with this name already exists.');
       return;
     }
 
     setIsSubmitting(true);
+    setRenameError(null);
     setActionError(null);
     try {
       const updated = await friendsService.updateFriendGroup(group.id, {
@@ -71,7 +98,28 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       setRenameModalVisible(false);
     } catch (err: any) {
       if (!isMountedRef.current) return;
-      setActionError(err?.message || 'Failed to rename group. Please try again.');
+      setRenameError(err?.message || 'Failed to rename group. Please try again.');
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
+  };
+
+  const handleConfirmDeleteGroup = async () => {
+    if (isSubmitting) return;
+
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await friendsService.deleteFriendGroup(group.id);
+      if (!isMountedRef.current) return;
+      setDeleteModalVisible(false);
+      onGroupDeleted?.(group.id, groupName);
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      setDeleteModalVisible(false);
+      setActionError(err?.message || 'Failed to delete group. Please try again.');
     } finally {
       if (isMountedRef.current) {
         setIsSubmitting(false);
@@ -176,12 +224,21 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
           <View style={styles.actionButtonsContainer}>
             <TouchableOpacity style={styles.renameButton} onPress={() => {
               setRenameInput(groupName);
+              setRenameError(null);
               setRenameModalVisible(true);
             }}>
               <Text style={styles.renameButtonText}>Rename Group</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.addMembersButton} onPress={() => setAddModalVisible(true)}>
               <Text style={styles.addMembersButtonText}>+ Add members</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.deleteGroupButton}
+              onPress={() => setDeleteModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete group ${groupName}`}
+            >
+              <Text style={styles.deleteGroupButtonText}>Delete</Text>
             </TouchableOpacity>
           </View>
 
@@ -264,13 +321,22 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Rename Group</Text>
             <TextInput 
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                renameError ? styles.modalInputError : undefined,
+              ]}
               value={renameInput}
-              onChangeText={setRenameInput}
+              onChangeText={(text) => {
+                setRenameInput(text);
+                if (renameError) setRenameError(null);
+              }}
               editable={!isSubmitting}
               autoFocus
               maxLength={30}
             />
+            {renameError && (
+              <Text style={styles.modalErrorText}>{renameError}</Text>
+            )}
             
             <TouchableOpacity
               style={styles.modalPrimaryBtn}
@@ -285,7 +351,41 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.modalSecondaryBtn}
-              onPress={() => setRenameModalVisible(false)}
+              onPress={() => {
+                setRenameError(null);
+                setRenameModalVisible(false);
+              }}
+              disabled={isSubmitting}
+            >
+              <Text style={styles.modalSecondaryBtnText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 4. DELETE GROUP CONFIRMATION MODAL */}
+      <Modal visible={isDeleteModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Delete {groupName}?</Text>
+            <Text style={styles.modalBody}>
+              This will permanently delete the group "{groupName}". You will remain connected as friends with all its members.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.modalDangerBtn}
+              onPress={handleConfirmDeleteGroup}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.modalPrimaryBtnText}>Delete Group</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
+              onPress={() => setDeleteModalVisible(false)}
               disabled={isSubmitting}
             >
               <Text style={styles.modalSecondaryBtnText}>Cancel</Text>
@@ -492,5 +592,36 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_700Bold',
     fontSize: 12,
     color: '#7A2E29',
+  },
+  deleteGroupButton: {
+    backgroundColor: '#F6E9E7',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#DDA8A3',
+  },
+  deleteGroupButtonText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 11,
+    color: '#7A2E29',
+  },
+  modalInputError: {
+    borderWidth: 1.5,
+    borderColor: '#9B2C2C',
+    marginBottom: 8,
+  },
+  modalErrorText: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 12.5,
+    color: '#642420',
+    marginBottom: 16,
+  },
+  modalDangerBtn: {
+    backgroundColor: '#7A2E29',
+    borderRadius: 8,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginBottom: 12,
   },
 });
