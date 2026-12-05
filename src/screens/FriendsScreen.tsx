@@ -627,23 +627,16 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           {/* 2. Functional Search Bar & Add Friend Action Button (FS-01 / FS-02) */}
           <FriendsSearchBar
             value={searchQuery}
-            onChangeText={(text) => {
-              setSearchQuery(text);
-              if (text.trim().length > 0) {
-                setIsFindFriendsOpen(true);
-              }
-            }}
-            onFocus={() => {
-              setIsFindFriendsOpen(true);
-            }}
+            onChangeText={setSearchQuery}
+            onClear={() => setSearchQuery('')}
             onPressAddButton={handlePressAddFriend}
-            placeholder="Search by name or username..."
+            placeholder="Search friends or groups..."
           />
 
           {/* Find Friends Shortcut / Banner */}
           <TouchableOpacity
             style={styles.findFriendsBanner}
-            onPress={() => setIsFindFriendsOpen(true)}
+            onPress={handlePressAddFriend}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="Find and add new friends"
