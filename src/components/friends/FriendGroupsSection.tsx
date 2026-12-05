@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
   groupPillText: {
     fontFamily: FONTS.bold,
     fontSize: 15,
-    color: '#0F1711',
+    color: '#FAF8EF',
   },
   groupPillMeta: {
     fontFamily: FONTS.medium,

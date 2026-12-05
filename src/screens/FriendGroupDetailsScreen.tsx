@@ -1,7 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Modal, TextInput, ActivityIndicator
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  TouchableOpacity,
+  ScrollView,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  Platform,
+  StatusBar as RNStatusBar,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import Svg, { Path } from 'react-native-svg';
+import { COLORS } from '../constants/colors';
+import { FONTS } from '../constants/typography';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { FriendGroup, FriendGroupItem, Friend } from '../types/friends';
 import { TabId } from '../types/navigation';
@@ -191,16 +205,39 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
   };
 
   const getFirstName = (fullName: string) => fullName.split(' ')[0];
+  const getInitials = (fullName: string) => {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return (fullName.trim().slice(0, 2) || 'U').toUpperCase();
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.contentContainer}>
           
           {/* HEADER */}
           <View style={styles.header}>
-            <TouchableOpacity onPress={onBack} style={styles.backButton}>
-              <Text style={styles.backArrow}>{'<'}</Text>
+            <TouchableOpacity
+              onPress={onBack}
+              style={styles.backButton}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel="Back to Friends"
+            >
+              <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M15 19L8 12L15 5"
+                  stroke="#132016"
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
             </TouchableOpacity>
             <Text style={styles.headerTitle}>Friends</Text>
           </View>
@@ -209,7 +246,9 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
           {/* GROUP INFO */}
           <View style={styles.groupInfoContainer}>
             <Text style={styles.groupName}>{groupName}</Text>
-            <Text style={styles.memberCount}>{members.length} members</Text>
+            <Text style={styles.memberCount}>
+              {members.length} {members.length === 1 ? 'member' : 'members'}
+            </Text>
           </View>
           <View style={styles.divider} />
 
@@ -258,7 +297,11 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
           <View style={styles.membersList}>
             {members.map(member => (
               <View key={member.id} style={styles.memberRow}>
-                <View style={styles.profilePicPlaceholder} />
+                <View style={styles.profilePicPlaceholder}>
+                  <Text style={styles.avatarInitials}>
+                    {getInitials(member.fullName)}
+                  </Text>
+                </View>
                 
                 <View style={styles.memberInfo}>
                   <Text style={styles.memberFullName}>{member.fullName}</Text>
@@ -415,7 +458,11 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
               <ScrollView style={styles.addMembersList}>
                 {availableFriendsToAdd.map(friend => (
                   <View key={friend.id} style={styles.modalMemberRow}>
-                    <View style={styles.modalProfilePic} />
+                    <View style={styles.modalProfilePic}>
+                      <Text style={styles.modalAvatarInitials}>
+                        {getInitials(friend.fullName)}
+                      </Text>
+                    </View>
                     <View style={styles.memberInfo}>
                       <Text style={styles.modalMemberFullName}>{friend.fullName}</Text>
                       <Text style={styles.modalMemberUsername}>{friend.username}</Text>
@@ -450,34 +497,38 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
 };
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#F4F1D8' },
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.cream,
+    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0,
+  },
   scrollContent: { flexGrow: 1, paddingBottom: 100 },
   contentContainer: { width: '100%', maxWidth: 480, alignSelf: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 16, position: 'relative', width: '100%' },
-  backButton: { position: 'absolute', left: 24, zIndex: 10, padding: 8 },
-  backArrow: { fontFamily: 'DMSans_400Regular', fontSize: 24, color: '#000000' },
-  headerTitle: { fontFamily: 'DMSans_700Bold', fontSize: 24, color: '#000000' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, position: 'relative', width: '100%' },
+  backButton: { position: 'absolute', left: 20, zIndex: 10, padding: 6 },
+  headerTitle: { fontFamily: FONTS.bold, fontSize: 24, color: COLORS.darkGreen, letterSpacing: -0.3 },
   divider: { height: 1, backgroundColor: '#89A482', width: '100%', opacity: 0.3 },
   groupInfoContainer: { alignItems: 'center', paddingVertical: 16 },
-  groupName: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: '#000000' },
-  memberCount: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#000000', marginTop: 4 },
-  actionButtonsContainer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 24, gap: 12 },
-  renameButton: { backgroundColor: '#5C7057', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8 },
-  renameButtonText: { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#FFFFFF' },
-  addMembersButton: { backgroundColor: '#D1EDD3', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: '#5C7057' },
-  addMembersButtonText: { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#000000' },
+  groupName: { fontFamily: FONTS.bold, fontSize: 16, color: COLORS.textDark },
+  memberCount: { fontFamily: FONTS.regular, fontSize: 12.5, color: COLORS.textMuted, marginTop: 4 },
+  actionButtonsContainer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 20, gap: 12 },
+  renameButton: { backgroundColor: COLORS.mutedGreen, paddingVertical: 11, paddingHorizontal: 16, borderRadius: 8 },
+  renameButtonText: { fontFamily: FONTS.bold, fontSize: 12, color: COLORS.white },
+  addMembersButton: { backgroundColor: COLORS.friendsMintBtnBg, paddingVertical: 11, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: COLORS.mutedGreen },
+  addMembersButtonText: { fontFamily: FONTS.bold, fontSize: 12, color: COLORS.textDark },
   membersSectionHeader: { flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 24, marginBottom: 16 },
-  membersLabel: { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#5C7057' },
-  dotIndicator: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#5C7057', marginHorizontal: 8 },
-  membersCountColored: { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#287A74' },
+  membersLabel: { fontFamily: FONTS.bold, fontSize: 13, color: COLORS.mutedGreen },
+  dotIndicator: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.mutedGreen, marginHorizontal: 8 },
+  membersCountColored: { fontFamily: FONTS.bold, fontSize: 13, color: COLORS.friendsCountGreen },
   membersList: { width: '100%', paddingHorizontal: 24 },
   memberRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, width: '100%' },
-  profilePicPlaceholder: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#89A482' },
+  profilePicPlaceholder: { width: 48, height: 48, borderRadius: 24, backgroundColor: COLORS.friendsAvatarBg, borderWidth: 1.5, borderColor: COLORS.friendsAvatarBorder, alignItems: 'center', justifyContent: 'center' },
+  avatarInitials: { fontFamily: FONTS.bold, fontSize: 16, color: COLORS.darkGreen },
   memberInfo: { flex: 1, marginLeft: 12 },
-  memberFullName: { fontFamily: 'DMSans_700Bold', fontSize: 12, color: '#000000' },
-  memberUsername: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#000000', marginTop: 2 },
-  removeButton: { backgroundColor: '#FFFFFF', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 4, borderWidth: 1, borderColor: '#55A9A0' },
-  removeButtonText: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#287A74' },
+  memberFullName: { fontFamily: FONTS.bold, fontSize: 14, color: COLORS.textDark },
+  memberUsername: { fontFamily: FONTS.regular, fontSize: 12.5, color: COLORS.textMuted, marginTop: 2 },
+  removeButton: { backgroundColor: COLORS.white, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 4, borderWidth: 1, borderColor: '#55A9A0' },
+  removeButtonText: { fontFamily: FONTS.medium, fontSize: 12, color: '#287A74' },
 
   // --- MODAL STYLES ---
   modalOverlay: {
@@ -554,9 +605,16 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.friendsAvatarBg,
     borderWidth: 1,
-    borderColor: '#5C7057',
+    borderColor: COLORS.mutedGreen,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalAvatarInitials: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.darkGreen,
   },
   modalMemberFullName: {
     fontFamily: 'DMSans_700Bold',

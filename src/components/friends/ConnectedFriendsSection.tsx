@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
+  Image,
 } from 'react-native';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
@@ -18,6 +19,8 @@ export const ConnectedFriendsSection: React.FC<ConnectedFriendsSectionProps> = (
   onPressFriend,
   searchQuery = '',
 }) => {
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+
   return (
     <View style={styles.sectionContainer}>
       {/* Section Header Row */}
@@ -62,9 +65,22 @@ export const ConnectedFriendsSection: React.FC<ConnectedFriendsSectionProps> = (
                 accessibilityLabel={`${friend.name}, ${friend.username}`}
               >
                 <View style={styles.avatarCircle}>
-                  <Text style={styles.avatarInitialsText}>
-                    {friend.initials || friend.name.slice(0, 2).toUpperCase()}
-                  </Text>
+                  {friend.avatarUrl && !failedImageIds[friend.id] ? (
+                    <Image
+                      source={{ uri: friend.avatarUrl }}
+                      style={styles.avatarImage}
+                      onError={() =>
+                        setFailedImageIds((prev) => ({
+                          ...prev,
+                          [friend.id]: true,
+                        }))
+                      }
+                    />
+                  ) : (
+                    <Text style={styles.avatarInitialsText}>
+                      {friend.initials || friend.name.slice(0, 2).toUpperCase()}
+                    </Text>
+                  )}
                 </View>
                 <View style={styles.friendTextContainer}>
                   <Text style={styles.friendName} numberOfLines={1}>
@@ -160,6 +176,11 @@ const styles = StyleSheet.create({
     borderColor: COLORS.friendsAvatarBorder,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
   avatarInitialsText: {
     fontFamily: FONTS.bold,

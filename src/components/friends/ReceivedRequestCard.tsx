@@ -10,6 +10,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import { FriendRequestItem } from '../../types/friends';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
+import { formatMutualFriends } from '../../mock/friendsData';
 
 interface ReceivedRequestCardProps {
   request: FriendRequestItem;
@@ -159,7 +160,7 @@ export const ReceivedRequestCard: React.FC<ReceivedRequestCardProps> = ({
                   />
                 </Svg>
                 <Text style={styles.mutualFriendsText}>
-                  {request.mutualFriendsCount} mutual friends
+                  {formatMutualFriends(request.mutualFriendsCount)}
                 </Text>
               </View>
             </View>

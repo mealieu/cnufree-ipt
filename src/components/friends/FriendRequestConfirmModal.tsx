@@ -11,6 +11,7 @@ import {
 import { FriendRequestConfirmModalProps } from '../../types/friends';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
+import { formatMutualFriends } from '../../mock/friendsData';
 
 export const FriendRequestConfirmModal: React.FC<FriendRequestConfirmModalProps> = ({
   visible,
@@ -71,7 +72,7 @@ export const FriendRequestConfirmModal: React.FC<FriendRequestConfirmModalProps>
                 {request.username}
               </Text>
               <Text style={styles.mutualFriendsText}>
-                {request.mutualFriendsCount} mutual friends
+                {formatMutualFriends(request.mutualFriendsCount)}
               </Text>
             </View>
           </View>

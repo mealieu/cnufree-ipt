@@ -10,6 +10,7 @@ import {
   Platform,
   StatusBar as RNStatusBar,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path, Circle } from 'react-native-svg';
@@ -67,6 +68,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
 
   // Transient status alert message
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
 
   const isMountedRef = useRef<boolean>(true);
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -365,12 +367,12 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                     cx={11}
                     cy={11}
                     r={7}
-                    stroke="#18231C"
+                    stroke={COLORS.cream}
                     strokeWidth={2.6}
                   />
                   <Path
                     d="M16.5 16.5L21 21"
-                    stroke="#18231C"
+                    stroke={COLORS.cream}
                     strokeWidth={2.6}
                     strokeLinecap="round"
                   />
@@ -388,8 +390,8 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                   }
                 }}
                 placeholder="Search by name or username"
-                placeholderTextColor="rgba(24, 35, 28, 0.45)"
-                selectionColor={COLORS.darkGreen}
+                placeholderTextColor="rgba(244, 241, 216, 0.7)"
+                selectionColor={COLORS.cream}
                 returnKeyType="search"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -407,7 +409,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                   <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
                     <Path
                       d="M18 6L6 18M6 6L18 18"
-                      stroke="#18231C"
+                      stroke={COLORS.cream}
                       strokeWidth={2.2}
                       strokeLinecap="round"
                     />
@@ -468,11 +470,29 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                 const isConnected = user.connectionStatus === 'connected';
                 const isIncoming = user.connectionStatus === 'pending_received';
                 const isSubmittingThisUser = submittingUserId === user.id;
+                const hasAvatar = !!user.avatarUrl && !failedImageIds[user.id];
 
                 return (
                   <View key={user.id} style={styles.userRow}>
-                    {/* Circular Avatar (White with green border, matching UI - 15 / UI - 16) */}
-                    <View style={styles.avatarCircle} />
+                    {/* Circular Avatar with image or initials fallback */}
+                    <View style={styles.avatarCircle}>
+                      {hasAvatar ? (
+                        <Image
+                          source={{ uri: user.avatarUrl }}
+                          style={styles.avatarImage}
+                          onError={() =>
+                            setFailedImageIds((prev) => ({
+                              ...prev,
+                              [user.id]: true,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <Text style={styles.avatarInitials}>
+                          {user.initials || user.name.slice(0, 2).toUpperCase()}
+                        </Text>
+                      )}
+                    </View>
 
                     {/* User Information */}
                     <View style={styles.userInfoContainer}>
@@ -766,7 +786,7 @@ const styles = StyleSheet.create({
     height: '100%',
     fontFamily: FONTS.regular,
     fontSize: 15.5,
-    color: '#111E14',
+    color: COLORS.cream,
     paddingVertical: 0,
   },
   clearSearchButton: {
@@ -836,6 +856,18 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.friendsAvatarBg,
     borderWidth: 1.8,
     borderColor: COLORS.friendsAvatarBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarInitials: {
+    fontFamily: FONTS.bold,
+    fontSize: 20,
+    color: COLORS.darkGreen,
   },
   userInfoContainer: {
     flex: 1,
@@ -877,7 +909,7 @@ const styles = StyleSheet.create({
   pendingButtonText: {
     fontFamily: FONTS.bold,
     fontSize: 14,
-    color: '#0E1B12',
+    color: '#FAF8EF',
   },
 
   /* + Add Friend Button (FS-02) */

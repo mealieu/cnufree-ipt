@@ -8,6 +8,7 @@ import {
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
 import { PendingRequestsSectionProps } from '../../types/friends';
+import { formatMutualFriends } from '../../mock/friendsData';
 
 export const PendingRequestsSection: React.FC<PendingRequestsSectionProps> = ({
   receivedCount,
@@ -27,7 +28,7 @@ export const PendingRequestsSection: React.FC<PendingRequestsSectionProps> = ({
 
   return (
     <View style={styles.sectionContainer}>
-      <Text style={styles.sectionTitle}>Pending Request</Text>
+      <Text style={styles.sectionTitle}>Pending Requests</Text>
 
       <View style={styles.buttonsRow}>
         <TouchableOpacity
@@ -78,11 +79,15 @@ export const PendingRequestsSection: React.FC<PendingRequestsSectionProps> = ({
           ) : (
             previewList.map((req) => (
               <View key={req.id} style={styles.previewItemRow}>
-                <View style={styles.previewAvatar} />
+                <View style={styles.previewAvatar}>
+                  <Text style={styles.previewAvatarText}>
+                    {req.initials || req.name.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
                 <View style={styles.previewTextCol}>
                   <Text style={styles.previewName}>{req.name}</Text>
                   <Text style={styles.previewSub}>
-                    {req.username} • {req.mutualFriendsCount} mutual friends
+                    {req.username} • {formatMutualFriends(req.mutualFriendsCount)}
                   </Text>
                 </View>
                 <View style={styles.previewStatusBadge}>
@@ -168,6 +173,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.friendsAvatarBg,
     borderWidth: 1.5,
     borderColor: COLORS.friendsAvatarBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewAvatarText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.darkGreen,
   },
   previewTextCol: {
     flex: 1,

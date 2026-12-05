@@ -12,6 +12,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import { FriendRequestItem } from '../../types/friends';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
+import { formatMutualFriends } from '../../mock/friendsData';
 
 interface RequesterDetailModalProps {
   request: FriendRequestItem | null;
@@ -85,9 +86,33 @@ export const RequesterDetailModal: React.FC<RequesterDetailModalProps> = ({
 
               <View style={styles.statusBadge}>
                 <View style={styles.statusDot} />
-                <Text style={styles.statusBadgeText}>Pending Request</Text>
+                <Text style={styles.statusBadgeText}>
+                  {request.requestedAt
+                    ? `Pending Request • ${request.requestedAt}`
+                    : 'Pending Request'}
+                </Text>
               </View>
             </View>
+
+            {/* Requester Bio / Academic Details */}
+            {(request.bioNote ||
+              request.department ||
+              request.program ||
+              request.yearLevel) && (
+              <View style={styles.sectionBox}>
+                <Text style={styles.sectionHeading}>About</Text>
+                {(request.program || request.yearLevel || request.department) && (
+                  <Text style={styles.aboutMetaText}>
+                    {[request.program, request.yearLevel, request.department]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                )}
+                {request.bioNote && (
+                  <Text style={styles.aboutBioText}>{request.bioNote}</Text>
+                )}
+              </View>
+            )}
 
             {/* Mutual Friends Breakdown */}
             <View style={styles.sectionBox}>
@@ -108,7 +133,7 @@ export const RequesterDetailModal: React.FC<RequesterDetailModalProps> = ({
                 </View>
               ) : (
                 <Text style={styles.mutualFallbackText}>
-                  {request.mutualFriendsCount} mutual connections on CNUFree.
+                  {formatMutualFriends(request.mutualFriendsCount)} on CNUFree.
                 </Text>
               )}
             </View>
@@ -316,6 +341,18 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.regular,
     fontSize: 12.5,
     color: '#556D59',
+  },
+  aboutMetaText: {
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: '#2B4232',
+    marginBottom: 4,
+  },
+  aboutBioText: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: '#3B4E40',
+    lineHeight: 19,
   },
   footerActions: {
     marginTop: 10,
