@@ -49,7 +49,8 @@ export const sendFriendRequestSchema = z
     username: z
       .string()
       .trim()
-      .regex(usernameRegex, {
+      .transform((val) => val.replace(/^@/, '').trim())
+      .refine((val) => usernameRegex.test(val), {
         message: 'Username must be 3-30 characters containing only letters, numbers, and underscores.',
       })
       .optional(),
