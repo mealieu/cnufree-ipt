@@ -669,6 +669,349 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
 
       assert.equal(capturedIlikePattern, 'kai\\_pagod');
     });
+
+    it('listFriends should preserve created_at DESC order, compute mutual friends, and include groupIds', async () => {
+      const friendNewer = '44444444-4444-4444-4444-444444444444';
+      const friendOlder = '55555555-5555-5555-5555-555555555555';
+      const groupId = '66666666-6666-6666-6666-666666666666';
+      let friendshipsQueryCount = 0;
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friendships') {
+            friendshipsQueryCount++;
+            if (friendshipsQueryCount === 1) {
+              return {
+                select: () => ({
+                  or: () => ({
+                    order: async () => ({
+                      data: [
+                        {
+                          id: 'fs-new',
+                          user_id_1: callerId,
+                          user_id_2: friendNewer,
+                          created_at: '2026-12-06T09:00:00Z',
+                        },
+                        {
+                          id: 'fs-old',
+                          user_id_1: callerId,
+                          user_id_2: friendOlder,
+                          created_at: '2026-12-01T09:00:00Z',
+                        },
+                      ],
+                      error: null,
+                    }),
+                  }),
+                }),
+              };
+            }
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: [
+                    // friendNewer and friendOlder are also friends with each other (1 mutual each)
+                    { user_id_1: friendNewer, user_id_2: friendOlder },
+                    { user_id_1: callerId, user_id_2: friendNewer },
+                    { user_id_1: callerId, user_id_2: friendOlder },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                // Return profiles in REVERSE order to verify ordering preservation
+                in: async () => ({
+                  data: [
+                    {
+                      id: friendOlder,
+                      full_name: 'Older Friend',
+                      first_name: 'Older',
+                      last_name: 'Friend',
+                      username: 'older_friend',
+                      avatar_url: null,
+                      bio: '',
+                    },
+                    {
+                      id: friendNewer,
+                      full_name: 'Newer Friend',
+                      first_name: 'Newer',
+                      last_name: 'Friend',
+                      username: 'newer_friend',
+                      avatar_url: null,
+                      bio: '',
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: async () => ({ data: [{ id: groupId }], error: null }),
+              }),
+            };
+          }
+          if (table === 'friend_group_members') {
+            return {
+              select: () => ({
+                in: () => ({
+                  in: async () => ({
+                    data: [{ group_id: groupId, member_id: friendNewer }],
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      const friends = await FriendsService.listFriends(mockSupabase, callerId);
+      assert.equal(friends.length, 2);
+      assert.equal(friends[0].id, friendNewer);
+      assert.equal(friends[1].id, friendOlder);
+      assert.equal(friends[0].mutualFriendsCount, 1);
+      assert.equal(friends[1].mutualFriendsCount, 1);
+      assert.deepEqual(friends[0].groupIds, [groupId]);
+      assert.deepEqual(friends[1].groupIds, []);
+    });
+
+    it('listFriends should surface DATABASE_ERROR if mutual friendships query fails', async () => {
+      let friendshipsQueryCount = 0;
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friendships') {
+            friendshipsQueryCount++;
+            if (friendshipsQueryCount === 1) {
+              return {
+                select: () => ({
+                  or: () => ({
+                    order: async () => ({
+                      data: [
+                        {
+                          id: 'fs-1',
+                          user_id_1: callerId,
+                          user_id_2: targetId,
+                          created_at: '2026-12-06T09:00:00Z',
+                        },
+                      ],
+                      error: null,
+                    }),
+                  }),
+                }),
+              };
+            }
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: null,
+                  error: { message: 'connection reset' },
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({
+                  data: [
+                    {
+                      id: targetId,
+                      full_name: 'Target User',
+                      first_name: 'Target',
+                      last_name: 'User',
+                      username: 'target_user',
+                      avatar_url: null,
+                      bio: '',
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await FriendsService.listFriends(mockSupabase, callerId);
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 500 &&
+          err.code === 'DATABASE_ERROR'
+      );
+    });
+
+    it('listFriendRequests should compute real mutualFriendsCount', async () => {
+      const sharedFriendId = '77777777-7777-7777-7777-777777777777';
+      let friendshipsQueryCount = 0;
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_requests') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    order: () => ({
+                      range: async () => ({
+                        data: [
+                          {
+                            id: 'req-mutual',
+                            sender_id: targetId,
+                            receiver_id: callerId,
+                            status: 'pending',
+                            created_at: '2026-12-06T08:00:00Z',
+                          },
+                        ],
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({
+                  data: [
+                    {
+                      id: callerId,
+                      full_name: 'Caller User',
+                      first_name: 'Caller',
+                      last_name: 'User',
+                      username: 'caller_user',
+                      avatar_url: null,
+                      bio: '',
+                    },
+                    {
+                      id: targetId,
+                      full_name: 'Requester User',
+                      first_name: 'Requester',
+                      last_name: 'User',
+                      username: 'requester_user',
+                      avatar_url: null,
+                      bio: 'CS Junior',
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            friendshipsQueryCount++;
+            if (friendshipsQueryCount === 1) {
+              // Caller's friends
+              return {
+                select: () => ({
+                  or: async () => ({
+                    data: [{ user_id_1: callerId, user_id_2: sharedFriendId }],
+                    error: null,
+                  }),
+                }),
+              };
+            }
+            // Requester's friends
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: [{ user_id_1: targetId, user_id_2: sharedFriendId }],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      const requests = await FriendsService.listFriendRequests(
+        mockSupabase,
+        callerId,
+        { direction: 'received', status: 'pending', limit: 20, offset: 0 }
+      );
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].mutualFriendsCount, 1);
+    });
+
+    it('listBlockedUsers should preserve created_at DESC order regardless of profile query order', async () => {
+      const blockedNewer = '88888888-8888-8888-8888-888888888888';
+      const blockedOlder = '99999999-9999-9999-9999-999999999999';
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  order: async () => ({
+                    data: [
+                      {
+                        blocked_id: blockedNewer,
+                        created_at: '2026-12-06T09:00:00Z',
+                      },
+                      {
+                        blocked_id: blockedOlder,
+                        created_at: '2026-12-01T09:00:00Z',
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({
+                  data: [
+                    {
+                      id: blockedOlder,
+                      full_name: 'Older Blocked',
+                      first_name: 'Older',
+                      last_name: 'Blocked',
+                      username: 'older_blocked',
+                      avatar_url: null,
+                    },
+                    {
+                      id: blockedNewer,
+                      full_name: 'Newer Blocked',
+                      first_name: 'Newer',
+                      last_name: 'Blocked',
+                      username: 'newer_blocked',
+                      avatar_url: null,
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      const blocked = await FriendsService.listBlockedUsers(
+        mockSupabase,
+        callerId
+      );
+      assert.equal(blocked.length, 2);
+      assert.equal(blocked[0].id, blockedNewer);
+      assert.equal(blocked[1].id, blockedOlder);
+    });
   });
 });
 

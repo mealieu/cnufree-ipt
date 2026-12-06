@@ -52,6 +52,7 @@ export interface ConnectedFriendResponse {
   bio: string;
   mutualFriendsCount: number;
   connectedSince: string;
+  groupIds: string[];
 }
 
 export interface FriendRequestResponse {
@@ -131,6 +132,69 @@ export class FriendsService {
       }
     }
     return friendIds;
+  }
+
+  /**
+   * Computes mutual friend counts between `currentUserId` (having `myFriendIds`)
+   * and each user ID in `targetUserIds`.
+   */
+  static async getMutualFriendsCountMap(
+    client: TypedSupabaseClient,
+    currentUserId: string,
+    myFriendIds: Set<string>,
+    targetUserIds: string[]
+  ): Promise<Map<string, number>> {
+    const uniqueTargetIds = Array.from(new Set(targetUserIds));
+    const counts = new Map<string, number>();
+    for (const id of uniqueTargetIds) {
+      counts.set(id, 0);
+    }
+
+    if (uniqueTargetIds.length === 0 || myFriendIds.size === 0) {
+      return counts;
+    }
+
+    const { data: targetFriendships, error } = await client
+      .from('friendships')
+      .select('user_id_1, user_id_2')
+      .or(
+        `user_id_1.in.(${uniqueTargetIds.join(',')}),user_id_2.in.(${uniqueTargetIds.join(',')})`
+      );
+
+    if (error) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to calculate mutual friends: ${error.message}`
+      );
+    }
+
+    const targetFriendMap = new Map<string, Set<string>>();
+    for (const id of uniqueTargetIds) {
+      targetFriendMap.set(id, new Set<string>());
+    }
+
+    for (const row of targetFriendships || []) {
+      if (targetFriendMap.has(row.user_id_1)) {
+        targetFriendMap.get(row.user_id_1)!.add(row.user_id_2);
+      }
+      if (targetFriendMap.has(row.user_id_2)) {
+        targetFriendMap.get(row.user_id_2)!.add(row.user_id_1);
+      }
+    }
+
+    for (const targetId of uniqueTargetIds) {
+      const theirFriends = targetFriendMap.get(targetId) || new Set<string>();
+      let mutualCount = 0;
+      for (const fId of theirFriends) {
+        if (fId !== currentUserId && fId !== targetId && myFriendIds.has(fId)) {
+          mutualCount++;
+        }
+      }
+      counts.set(targetId, mutualCount);
+    }
+
+    return counts;
   }
 
   /**
@@ -377,37 +441,64 @@ export class FriendsService {
 
     // Mutual friends calculation
     const myFriendIds = new Set<string>(friendIds);
-    const { data: mutualFriendships } = await client
-      .from('friendships')
-      .select('user_id_1, user_id_2')
-      .or(
-        `user_id_1.in.(${friendIds.join(',')}),user_id_2.in.(${friendIds.join(',')})`
+    const mutualCounts = await this.getMutualFriendsCountMap(
+      client,
+      currentUserId,
+      myFriendIds,
+      friendIds
+    );
+
+    // Group memberships for caller's owned friend groups
+    const { data: ownedGroups, error: gError } = await client
+      .from('friend_groups')
+      .select('id')
+      .eq('owner_id', currentUserId);
+
+    if (gError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to retrieve friend groups: ${gError.message}`
       );
-
-    const friendToTheirFriends = new Map<string, Set<string>>();
-    for (const id of friendIds) {
-      friendToTheirFriends.set(id, new Set());
-    }
-    for (const row of mutualFriendships || []) {
-      if (friendToTheirFriends.has(row.user_id_1)) {
-        friendToTheirFriends.get(row.user_id_1)!.add(row.user_id_2);
-      }
-      if (friendToTheirFriends.has(row.user_id_2)) {
-        friendToTheirFriends.get(row.user_id_2)!.add(row.user_id_1);
-      }
     }
 
-    return (profiles || []).map((p) => {
-      const theirFriends = friendToTheirFriends.get(p.id) || new Set();
-      let mutualCount = 0;
-      for (const fId of theirFriends) {
-        if (fId !== currentUserId && myFriendIds.has(fId)) {
-          mutualCount++;
+    const friendToGroupIds = new Map<string, string[]>();
+    const ownedGroupIds = (ownedGroups || []).map((g) => g.id);
+
+    if (ownedGroupIds.length > 0) {
+      const { data: memberships, error: gmError } = await client
+        .from('friend_group_members')
+        .select('group_id, member_id')
+        .in('group_id', ownedGroupIds)
+        .in('member_id', friendIds);
+
+      if (gmError) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to retrieve friend group memberships: ${gmError.message}`
+        );
+      }
+
+      for (const row of memberships || []) {
+        const existing = friendToGroupIds.get(row.member_id) || [];
+        if (!existing.includes(row.group_id)) {
+          existing.push(row.group_id);
         }
+        friendToGroupIds.set(row.member_id, existing);
       }
+    }
 
-      const displayName = p.full_name || `${p.first_name} ${p.last_name}`.trim() || p.username;
-      return {
+    const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
+    const orderedFriends: ConnectedFriendResponse[] = [];
+
+    for (const friendId of friendIds) {
+      const p = profileMap.get(friendId);
+      if (!p) continue;
+
+      const displayName =
+        p.full_name || `${p.first_name} ${p.last_name}`.trim() || p.username;
+      orderedFriends.push({
         id: p.id,
         name: displayName,
         fullName: displayName,
@@ -415,10 +506,13 @@ export class FriendsService {
         initials: computeInitials(p.first_name, p.last_name, p.full_name),
         avatarUrl: p.avatar_url,
         bio: p.bio || '',
-        mutualFriendsCount: mutualCount,
+        mutualFriendsCount: mutualCounts.get(p.id) ?? 0,
         connectedSince: friendIdToSince.get(p.id) || new Date().toISOString(),
-      };
-    });
+        groupIds: friendToGroupIds.get(p.id) || [],
+      });
+    }
+
+    return orderedFriends;
   }
 
   /**
@@ -670,6 +764,14 @@ export class FriendsService {
       });
     }
 
+    const myFriendIds = await this.getUserFriendIds(client, currentUserId);
+    const mutualCounts = await this.getMutualFriendsCountMap(
+      client,
+      currentUserId,
+      myFriendIds,
+      [targetUserId]
+    );
+
     const targetDisplayName =
       targetProfile.full_name ||
       `${targetProfile.first_name} ${targetProfile.last_name}`.trim() ||
@@ -693,7 +795,7 @@ export class FriendsService {
       ),
       avatarUrl: targetProfile.avatar_url,
       bioNote: targetProfile.bio || '',
-      mutualFriendsCount: 0,
+      mutualFriendsCount: mutualCounts.get(targetUserId) ?? 0,
       receiver: {
         id: targetProfile.id,
         fullName: targetDisplayName,
@@ -792,6 +894,15 @@ export class FriendsService {
     }
 
     const myFriendIds = await this.getUserFriendIds(client, currentUserId);
+    const otherUserIds = requests.map((req) =>
+      req.receiver_id === currentUserId ? req.sender_id : req.receiver_id
+    );
+    const mutualCounts = await this.getMutualFriendsCountMap(
+      client,
+      currentUserId,
+      myFriendIds,
+      otherUserIds
+    );
 
     return requests.map((req) => {
       const isReceived = req.receiver_id === currentUserId;
@@ -841,7 +952,7 @@ export class FriendsService {
         ),
         avatarUrl: otherProfile?.avatar_url || null,
         bioNote: otherProfile?.bio || '',
-        mutualFriendsCount: 0,
+        mutualFriendsCount: mutualCounts.get(otherUserId) ?? 0,
         sender: formatPreview(senderProfile),
         receiver: formatPreview(receiverProfile),
       };
@@ -1489,10 +1600,16 @@ export class FriendsService {
       );
     }
 
-    return (profiles || []).map((p) => {
+    const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
+    const orderedBlocked: BlockedUserResponse[] = [];
+
+    for (const blockedId of blockedIds) {
+      const p = profileMap.get(blockedId);
+      if (!p) continue;
+
       const displayName =
         p.full_name || `${p.first_name} ${p.last_name}`.trim() || p.username;
-      return {
+      orderedBlocked.push({
         id: p.id,
         name: displayName,
         fullName: displayName,
@@ -1500,7 +1617,9 @@ export class FriendsService {
         initials: computeInitials(p.first_name, p.last_name, p.full_name),
         avatarUrl: p.avatar_url,
         blockedAt: blockedIdToDate.get(p.id) || new Date().toISOString(),
-      };
-    });
+      });
+    }
+
+    return orderedBlocked;
   }
 }
