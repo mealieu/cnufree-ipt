@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  SafeAreaView,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { COLORS } from '../../constants/colors';
@@ -24,63 +25,67 @@ export const FeedbackToast: React.FC<FeedbackToastProps> = ({
 
   return (
     <View style={styles.toastWrapper} pointerEvents="box-none">
-      <TouchableOpacity
-        style={[
-          styles.toastContainer,
-          isError && styles.toastContainerError,
-          isWarning && styles.toastContainerWarning,
-        ]}
-        onPress={onDismiss}
-        activeOpacity={0.9}
-        accessibilityRole="alert"
-        accessibilityLabel={`${toast.title}. ${toast.message}`}
-      >
-        {/* Left Mint Circle with Checkmark or Exclamation (UI-57 Reference) */}
-        <View
-          style={[
-            styles.iconCircle,
-            isError && styles.iconCircleError,
-            isWarning && styles.iconCircleWarning,
-          ]}
-        >
-          {isError || isWarning ? (
-            <Text
+      <SafeAreaView style={styles.safeArea} pointerEvents="box-none">
+        <View style={styles.toastOffset} pointerEvents="box-none">
+          <TouchableOpacity
+            style={[
+              styles.toastContainer,
+              isError && styles.toastContainerError,
+              isWarning && styles.toastContainerWarning,
+            ]}
+            onPress={onDismiss}
+            activeOpacity={0.9}
+            accessibilityRole="alert"
+            accessibilityLabel={`${toast.title}. ${toast.message}`}
+          >
+            {/* Left Mint Circle with Checkmark or Exclamation (UI-57 Reference) */}
+            <View
               style={[
-                styles.exclamationText,
-                isWarning && styles.exclamationTextWarning,
+                styles.iconCircle,
+                isError && styles.iconCircleError,
+                isWarning && styles.iconCircleWarning,
               ]}
             >
-              !
-            </Text>
-          ) : (
-            <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-              <Path
-                d="M20 6L9 17L4 12"
-                stroke="#1E4635"
-                strokeWidth={2.8}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Svg>
-          )}
-        </View>
+              {isError || isWarning ? (
+                <Text
+                  style={[
+                    styles.exclamationText,
+                    isWarning && styles.exclamationTextWarning,
+                  ]}
+                >
+                  !
+                </Text>
+              ) : (
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M20 6L9 17L4 12"
+                    stroke="#1E4635"
+                    strokeWidth={2.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              )}
+            </View>
 
-        {/* Text Column */}
-        <View style={styles.textColumn}>
-          <Text style={styles.titleText} numberOfLines={1}>
-            {toast.title}
-          </Text>
-          <Text
-            style={[
-              styles.messageText,
-              isWarning && styles.messageTextWarning,
-            ]}
-            numberOfLines={isWarning ? 3 : 2}
-          >
-            {toast.message}
-          </Text>
+            {/* Text Column */}
+            <View style={styles.textColumn}>
+              <Text style={styles.titleText} numberOfLines={1}>
+                {toast.title}
+              </Text>
+              <Text
+                style={[
+                  styles.messageText,
+                  isWarning && styles.messageTextWarning,
+                ]}
+                numberOfLines={isWarning ? 3 : 2}
+              >
+                {toast.message}
+              </Text>
+            </View>
+          </TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </SafeAreaView>
     </View>
   );
 };
@@ -90,8 +95,16 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 74,
+    bottom: 0,
     zIndex: 120,
+  },
+  safeArea: {
+    width: '100%',
+    backgroundColor: 'transparent',
+  },
+  toastOffset: {
+    width: '100%',
+    paddingBottom: 74,
     alignItems: 'center',
   },
   toastContainer: {
