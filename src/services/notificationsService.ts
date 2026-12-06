@@ -321,6 +321,18 @@ export const notificationsService = {
   },
 
   /**
+   * PATCH /api/notifications/:id/unread
+   */
+  async markAsUnread(notificationId: string): Promise<NotificationItem | null> {
+    const data = await requestJson<{
+      notification?: BackendFormattedNotification;
+    }>(`/notifications/${encodeURIComponent(notificationId)}/unread`, {
+      method: 'PATCH',
+    });
+    return data.notification ? mapBackendNotification(data.notification) : null;
+  },
+
+  /**
    * PATCH /api/notifications/read-all
    */
   async markAllAsRead(): Promise<{ updatedCount: number }> {

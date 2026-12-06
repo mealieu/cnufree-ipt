@@ -499,12 +499,14 @@ export class NotificationService {
   }
 
   /**
-   * Marks a single notification as read, enforcing recipient ownership via RLS and explicit user_id filter.
+   * Sets a single notification's read status (read or unread),
+   * enforcing recipient ownership via RLS and explicit user_id filter.
    */
-  static async markAsRead(
+  static async setReadStatus(
     client: TypedSupabaseClient,
     userId: string,
-    notificationId: string
+    notificationId: string,
+    isRead: boolean
   ): Promise<FormattedNotificationResponse> {
     const { data: existing, error: fetchErr } = await client
       .from('notifications')
@@ -529,14 +531,14 @@ export class NotificationService {
       );
     }
 
-    if (existing.is_read) {
+    if (existing.is_read === isRead) {
       const actor = await this.fetchActorProfile(client, existing.actor_id);
       return this.formatNotification(existing, actor);
     }
 
     const { data: updated, error: updateErr } = await client
       .from('notifications')
-      .update({ is_read: true })
+      .update({ is_read: isRead })
       .eq('id', notificationId)
       .eq('user_id', userId)
       .select('*')
@@ -546,12 +548,34 @@ export class NotificationService {
       throw new AppError(
         500,
         'DATABASE_ERROR',
-        `Failed to mark notification as read: ${updateErr.message}`
+        `Failed to update notification read status: ${updateErr.message}`
       );
     }
 
     const actor = await this.fetchActorProfile(client, updated.actor_id);
     return this.formatNotification(updated, actor);
+  }
+
+  /**
+   * Marks a single notification as read, enforcing recipient ownership via RLS and explicit user_id filter.
+   */
+  static async markAsRead(
+    client: TypedSupabaseClient,
+    userId: string,
+    notificationId: string
+  ): Promise<FormattedNotificationResponse> {
+    return this.setReadStatus(client, userId, notificationId, true);
+  }
+
+  /**
+   * Marks a single notification as unread, enforcing recipient ownership via RLS and explicit user_id filter.
+   */
+  static async markAsUnread(
+    client: TypedSupabaseClient,
+    userId: string,
+    notificationId: string
+  ): Promise<FormattedNotificationResponse> {
+    return this.setReadStatus(client, userId, notificationId, false);
   }
 
   /**

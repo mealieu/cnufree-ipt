@@ -269,20 +269,48 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     [showToast]
   );
 
-  // Toggle single notification read/unread status (persists unread -> read to backend)
+  // Persist single notification as unread via PATCH /api/notifications/:id/unread
+  const persistMarkAsUnread = useCallback(
+    async (target: NotificationItem) => {
+      if (!target.isRead) {
+        return;
+      }
+
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === target.id ? { ...item, isRead: false } : item
+        )
+      );
+
+      try {
+        await notificationsService.markAsUnread(target.id);
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        setNotifications((prev) =>
+          prev.map((item) =>
+            item.id === target.id ? { ...item, isRead: true } : item
+          )
+        );
+        showToast({
+          variant: 'error',
+          title: 'Could not mark as unread',
+          message: err?.message || 'Please try again.',
+        });
+      }
+    },
+    [showToast]
+  );
+
+  // Toggle single notification read/unread status (persists both directions to backend)
   const handleToggleRead = useCallback(
     (target: NotificationItem) => {
       if (!target.isRead) {
         void persistMarkAsRead(target);
         return;
       }
-      setNotifications((prev) =>
-        prev.map((item) =>
-          item.id === target.id ? { ...item, isRead: !item.isRead } : item
-        )
-      );
+      void persistMarkAsUnread(target);
     },
-    [persistMarkAsRead]
+    [persistMarkAsRead, persistMarkAsUnread]
   );
 
   // Mark all notifications as read via PATCH /api/notifications/read-all

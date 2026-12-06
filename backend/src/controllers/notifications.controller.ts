@@ -82,6 +82,34 @@ export class NotificationController {
   }
 
   /**
+   * PATCH /api/notifications/:id/unread
+   * Marks a specific notification as unread.
+   */
+  static async markAsUnread(
+    req: Request<NotificationIdParams>,
+    res: Response
+  ): Promise<void> {
+    const userId = req.auth?.userId;
+    const client = req.supabase;
+
+    if (!userId || !client) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
+    }
+
+    const notification = await NotificationService.markAsUnread(
+      client,
+      userId,
+      req.params.id
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Notification marked as unread.',
+      data: { notification },
+    });
+  }
+
+  /**
    * PATCH /api/notifications/read-all
    * Marks all unread notifications for the authenticated user as read.
    */
