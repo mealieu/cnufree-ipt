@@ -46,6 +46,12 @@ export interface ActorPreview {
   initials: string;
 }
 
+export type FriendRequestNotificationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'declined'
+  | 'cancelled';
+
 export interface FormattedNotificationResponse {
   id: string;
   userId: string;
@@ -61,6 +67,8 @@ export interface FormattedNotificationResponse {
   targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list';
   actor: ActorPreview | null;
   metadata: Record<string, unknown>;
+  requestId?: string | null;
+  requestStatus?: FriendRequestNotificationStatus | null;
 }
 
 /**

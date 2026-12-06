@@ -31,6 +31,8 @@ interface BackendFormattedNotification {
   targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list';
   actor: BackendActorPreview | null;
   metadata?: Record<string, unknown>;
+  requestId?: string | null;
+  requestStatus?: NotificationItem['requestStatus'];
 }
 
 interface BackendListNotificationsData {
@@ -181,11 +183,12 @@ function mapBackendNotification(
   const category = normalizeNotificationCategory(row.category, metadata);
 
   const requestId =
-    typeof metadata.requestId === 'string' && metadata.requestId.length > 0
+    row.requestId ??
+    (typeof metadata.requestId === 'string' && metadata.requestId.length > 0
       ? metadata.requestId
-      : null;
+      : null);
 
-  const rawRequestStatus = metadata.requestStatus;
+  const rawRequestStatus = row.requestStatus ?? metadata.requestStatus;
   const requestStatus: NotificationItem['requestStatus'] =
     rawRequestStatus === 'pending' ||
     rawRequestStatus === 'accepted' ||

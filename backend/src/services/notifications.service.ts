@@ -3,6 +3,7 @@ import { AppError } from '../middleware/errorHandler';
 import {
   FormattedNotificationResponse,
   formatNotificationTimestamps,
+  FriendRequestNotificationStatus,
   ListNotificationsQueryInput,
   NotificationCategoryType,
 } from '../schemas/notifications.schema';
@@ -24,7 +25,11 @@ export class NotificationService {
       full_name: string;
       username: string;
       avatar_url: string | null;
-    } | null
+    } | null,
+    extra?: {
+      requestId?: string | null;
+      requestStatus?: FriendRequestNotificationStatus | null;
+    }
   ): FormattedNotificationResponse {
     const { timeGroup, timestampLabel } = formatNotificationTimestamps(
       row.created_at
@@ -37,16 +42,55 @@ export class NotificationService {
 
     let actionText = '';
     let badgeLabel = 'Notification';
+    let detailText = row.detail_text;
     let targetScreen: 'friend_requests' | 'friend_schedule' | 'friends_list' =
       'friends_list';
 
     const metadata = (row.metadata as Record<string, unknown>) || {};
+    const metaRequestId =
+      typeof metadata.requestId === 'string' && metadata.requestId.length > 0
+        ? metadata.requestId
+        : null;
+    const rawMetaStatus = metadata.requestStatus;
+    const metaRequestStatus: FriendRequestNotificationStatus | null =
+      rawMetaStatus === 'pending' ||
+      rawMetaStatus === 'accepted' ||
+      rawMetaStatus === 'declined' ||
+      rawMetaStatus === 'cancelled'
+        ? rawMetaStatus
+        : null;
+
+    const resolvedRequestId = extra?.requestId ?? metaRequestId;
+    const resolvedRequestStatus: FriendRequestNotificationStatus | null =
+      row.category === 'friend_request_received'
+        ? (extra?.requestStatus ?? metaRequestStatus ?? 'pending')
+        : null;
 
     switch (row.category) {
       case 'friend_request_received':
         actionText = 'sent you a friend request';
-        badgeLabel = 'Friend request';
-        targetScreen = 'friend_requests';
+        if (resolvedRequestStatus === 'accepted') {
+          badgeLabel = 'Accepted';
+          targetScreen = 'friends_list';
+          if (detailText.toLowerCase().includes('sent you a friend request')) {
+            detailText = 'You accepted this friend request · Now in your Friends';
+          }
+        } else if (resolvedRequestStatus === 'declined') {
+          badgeLabel = 'Declined';
+          targetScreen = 'friend_requests';
+          if (detailText.toLowerCase().includes('sent you a friend request')) {
+            detailText = 'You declined this friend request.';
+          }
+        } else if (resolvedRequestStatus === 'cancelled') {
+          badgeLabel = 'Cancelled';
+          targetScreen = 'friend_requests';
+          if (detailText.toLowerCase().includes('sent you a friend request')) {
+            detailText = 'This friend request was cancelled.';
+          }
+        } else {
+          badgeLabel = 'Friend request';
+          targetScreen = 'friend_requests';
+        }
         break;
       case 'friend_request_accepted':
         actionText = 'accepted your friend request';
@@ -75,7 +119,7 @@ export class NotificationService {
       userId: row.user_id,
       category: row.category as NotificationCategoryType,
       title: row.title,
-      detailText: row.detail_text,
+      detailText,
       isRead: row.is_read,
       createdAt: row.created_at,
       timeGroup,
@@ -92,7 +136,9 @@ export class NotificationService {
             initials: actorInitials,
           }
         : null,
-      metadata: (row.metadata as Record<string, unknown>) || {},
+      metadata,
+      ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),
+      ...(resolvedRequestStatus ? { requestStatus: resolvedRequestStatus } : {}),
     };
   }
 
@@ -205,12 +251,76 @@ export class NotificationService {
       }
     }
 
-    const formatted = rows.map((row) =>
-      this.formatNotification(
-        row,
-        row.actor_id ? profileMap.get(row.actor_id) : null
-      )
+    // Batch-resolve authoritative friend_requests status for incoming friend request notifications
+    const friendRequestRows = rows.filter(
+      (r) => r.category === 'friend_request_received'
     );
+    const requestById = new Map<
+      string,
+      { id: string; sender_id: string; status: FriendRequestNotificationStatus }
+    >();
+    const latestRequestBySender = new Map<
+      string,
+      { id: string; sender_id: string; status: FriendRequestNotificationStatus }
+    >();
+
+    if (friendRequestRows.length > 0) {
+      const senderIds = Array.from(
+        new Set(
+          friendRequestRows
+            .map((r) => r.actor_id)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        )
+      );
+
+      if (senderIds.length > 0) {
+        const { data: requests } = await client
+          .from('friend_requests')
+          .select('id, sender_id, status, created_at')
+          .eq('receiver_id', userId)
+          .in('sender_id', senderIds)
+          .order('created_at', { ascending: false });
+
+        for (const req of requests || []) {
+          const validStatus: FriendRequestNotificationStatus =
+            req.status === 'pending' ||
+            req.status === 'accepted' ||
+            req.status === 'declined' ||
+            req.status === 'cancelled'
+              ? req.status
+              : 'pending';
+          const entry = {
+            id: req.id,
+            sender_id: req.sender_id,
+            status: validStatus,
+          };
+          requestById.set(req.id, entry);
+          if (!latestRequestBySender.has(req.sender_id)) {
+            latestRequestBySender.set(req.sender_id, entry);
+          }
+        }
+      }
+    }
+
+    const formatted = rows.map((row) => {
+      const metadata = (row.metadata as Record<string, unknown>) || {};
+      const metaReqId =
+        typeof metadata.requestId === 'string' ? metadata.requestId : null;
+      const matchedRequest =
+        (metaReqId ? requestById.get(metaReqId) : undefined) ||
+        (row.actor_id ? latestRequestBySender.get(row.actor_id) : undefined);
+
+      return this.formatNotification(
+        row,
+        row.actor_id ? profileMap.get(row.actor_id) : null,
+        row.category === 'friend_request_received'
+          ? {
+              requestId: matchedRequest?.id ?? metaReqId,
+              requestStatus: matchedRequest?.status ?? undefined,
+            }
+          : undefined
+      );
+    });
 
     const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
@@ -358,6 +468,83 @@ export class NotificationService {
     }
 
     return { updatedCount: data?.length ?? 0 };
+  }
+
+  /**
+   * Synchronizes the recipient's incoming `friend_request_received` notification(s)
+   * when a friend request is accepted, declined, or cancelled so it no longer appears pending/unread
+   * and does not suppress re-sent request notifications.
+   */
+  static async syncFriendRequestNotificationStatus(
+    client: TypedSupabaseClient,
+    params: {
+      recipientUserId: string;
+      senderUserId: string;
+      requestId: string;
+      status: 'accepted' | 'declined' | 'cancelled';
+      senderName?: string;
+    }
+  ): Promise<void> {
+    try {
+      // Recipient updates their own notification via RLS client;
+      // sender-initiated cancellation uses supabaseAdmin strictly scoped to this recipient/actor pair.
+      const dbClient =
+        params.status === 'cancelled' ? supabaseAdmin : client;
+
+      const { data: candidates, error: fetchErr } = await dbClient
+        .from('notifications')
+        .select('id, metadata')
+        .eq('user_id', params.recipientUserId)
+        .eq('actor_id', params.senderUserId)
+        .eq('category', 'friend_request_received')
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (fetchErr || !candidates || candidates.length === 0) {
+        return;
+      }
+
+      const exactMatches = candidates.filter((row) => {
+        const meta = (row.metadata as Record<string, unknown>) || {};
+        return meta.requestId === params.requestId;
+      });
+      const targetRows = exactMatches.length > 0 ? exactMatches : [candidates[0]];
+
+      const actorDisplay = params.senderName || 'this user';
+      const detailText =
+        params.status === 'accepted'
+          ? `You accepted ${actorDisplay}'s friend request · Now in your Friends`
+          : params.status === 'declined'
+            ? `You declined ${actorDisplay}'s friend request.`
+            : `${actorDisplay} cancelled their friend request.`;
+
+      const respondedAt = new Date().toISOString();
+
+      await Promise.all(
+        targetRows.map((row) => {
+          const existingMeta = (row.metadata as Record<string, unknown>) || {};
+          return dbClient
+            .from('notifications')
+            .update({
+              is_read: true,
+              detail_text: detailText,
+              metadata: {
+                ...existingMeta,
+                requestId: params.requestId,
+                requestStatus: params.status,
+                respondedAt,
+              } as Json,
+            })
+            .eq('id', row.id)
+            .eq('user_id', params.recipientUserId);
+        })
+      );
+    } catch (err: unknown) {
+      console.warn(
+        '[NotificationService] Non-critical error syncing friend request notification status:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
 
   /**

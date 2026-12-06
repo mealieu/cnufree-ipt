@@ -644,6 +644,17 @@ export class FriendsService {
 
     if (targetProfile.notify_friend_requests) {
       const callerName = callerProfile?.full_name || callerProfile?.username || 'A CNU Free user';
+      // When reviving a prior declined/cancelled request with the same ID, ensure any lingering
+      // unread notification from the previous attempt does not suppress the fresh notification.
+      if (priorRequest) {
+        await NotificationService.syncFriendRequestNotificationStatus(client, {
+          recipientUserId: targetUserId,
+          senderUserId: currentUserId,
+          requestId: savedRequestId,
+          status: 'cancelled',
+          senderName: callerName,
+        });
+      }
       await NotificationService.createEventNotification(client, {
         recipientUserId: targetUserId,
         actorUserId: currentUserId,
@@ -652,6 +663,7 @@ export class FriendsService {
         detailText: `${callerName} sent you a friend request.`,
         metadata: {
           requestId: savedRequestId,
+          requestStatus: 'pending',
           senderUsername: callerProfile?.username,
         },
         dedupKey: { field: 'requestId', value: savedRequestId },
@@ -964,12 +976,23 @@ export class FriendsService {
       }
     }
 
-    // 7. Check sender's notification preference and send acceptance notification
+    // 7. Check sender's profile, update recipient's incoming notification, and send acceptance notification
     const { data: senderProfile } = await client
       .from('profiles')
-      .select('notify_request_accepted')
+      .select('full_name, username, notify_request_accepted')
       .eq('id', request.sender_id)
       .maybeSingle();
+
+    const senderDisplayName =
+      senderProfile?.full_name || senderProfile?.username || 'this user';
+
+    await NotificationService.syncFriendRequestNotificationStatus(client, {
+      recipientUserId: currentUserId,
+      senderUserId: request.sender_id,
+      requestId: request.id,
+      status: 'accepted',
+      senderName: senderDisplayName,
+    });
 
     if (senderProfile?.notify_request_accepted) {
       const { data: receiverProfile } = await client
@@ -1060,6 +1083,23 @@ export class FriendsService {
       );
     }
 
+    const { data: senderProfile } = await client
+      .from('profiles')
+      .select('full_name, username')
+      .eq('id', request.sender_id)
+      .maybeSingle();
+
+    const senderDisplayName =
+      senderProfile?.full_name || senderProfile?.username || 'this user';
+
+    await NotificationService.syncFriendRequestNotificationStatus(client, {
+      recipientUserId: currentUserId,
+      senderUserId: request.sender_id,
+      requestId: request.id,
+      status: 'declined',
+      senderName: senderDisplayName,
+    });
+
     return updatedRequest;
   }
 
@@ -1122,6 +1162,23 @@ export class FriendsService {
         `Failed to cancel friend request: ${updateError.message}`
       );
     }
+
+    const { data: callerProfile } = await client
+      .from('profiles')
+      .select('full_name, username')
+      .eq('id', currentUserId)
+      .maybeSingle();
+
+    const callerDisplayName =
+      callerProfile?.full_name || callerProfile?.username || 'A user';
+
+    await NotificationService.syncFriendRequestNotificationStatus(client, {
+      recipientUserId: request.receiver_id,
+      senderUserId: currentUserId,
+      requestId: request.id,
+      status: 'cancelled',
+      senderName: callerDisplayName,
+    });
 
     return updatedRequest;
   }
