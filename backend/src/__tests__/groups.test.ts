@@ -407,6 +407,16 @@ describe('[BE-07] Friend Group Management - Unit & Schema Tests', () => {
               }),
             };
           }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: [{ user_id_1: ownerId, user_id_2: memberId }],
+                  error: null,
+                }),
+              }),
+            };
+          }
           if (table === 'friend_group_members') {
             return {
               select: () => ({
@@ -481,6 +491,314 @@ describe('[BE-07] Friend Group Management - Unit & Schema Tests', () => {
           err instanceof AppError &&
           err.statusCode === 404 &&
           err.code === 'MEMBER_NOT_FOUND'
+      );
+    });
+
+    it('createGroup should escape LIKE wildcards in name conflict check and reject non-friends before creating group', async () => {
+      let capturedIlikeName = '';
+      let groupInsertCalled = false;
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  ilike: (_col: string, pattern: string) => {
+                    capturedIlikeName = pattern;
+                    return {
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    };
+                  },
+                }),
+              }),
+              insert: () => {
+                groupInsertCalled = true;
+                throw new Error('Should not insert group when member is not a friend');
+              },
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({ data: [{ id: memberId }], error: null }),
+              }),
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await GroupsService.createGroup(mockSupabase, ownerId, {
+            name: '100%_Study_Group',
+            memberIds: [memberId],
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 403 &&
+          err.code === 'NOT_FRIENDS'
+      );
+
+      assert.equal(capturedIlikeName, '100\\%\\_Study\\_Group');
+      assert.equal(groupInsertCalled, false);
+    });
+
+    it('createGroup should surface DATABASE_ERROR if initial member insert fails', async () => {
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  ilike: () => ({
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  }),
+                }),
+              }),
+              insert: () => ({
+                select: () => ({
+                  single: async () => ({
+                    data: { id: groupId, owner_id: ownerId, name: 'Valid Group' },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({ data: [{ id: memberId }], error: null }),
+              }),
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: [{ user_id_1: ownerId, user_id_2: memberId }],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friend_group_members') {
+            return {
+              insert: async () => ({
+                error: { code: '50000', message: 'insert failure' },
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await GroupsService.createGroup(mockSupabase, ownerId, {
+            name: 'Valid Group',
+            memberIds: [memberId],
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 500 &&
+          err.code === 'DATABASE_ERROR'
+      );
+    });
+
+    it('updateGroup should validate members BEFORE deleting existing members and escape ILIKE wildcards on rename', async () => {
+      let deleteCalled = false;
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: { id: groupId, owner_id: ownerId, name: 'Original' },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({ data: [{ id: memberId }], error: null }),
+              }),
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friend_group_members') {
+            return {
+              delete: () => {
+                deleteCalled = true;
+                throw new Error('Should not delete existing members before validation');
+              },
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await GroupsService.updateGroup(mockSupabase, ownerId, groupId, {
+            memberIds: [memberId],
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 403 &&
+          err.code === 'NOT_FRIENDS'
+      );
+
+      assert.equal(deleteCalled, false);
+    });
+
+    it('updateGroup should escape LIKE wildcards when checking rename conflicts', async () => {
+      let capturedIlikeName = '';
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: { id: groupId, owner_id: ownerId, name: 'Original' },
+                      error: null,
+                    }),
+                  }),
+                  ilike: (_col: string, pattern: string) => {
+                    capturedIlikeName = pattern;
+                    return {
+                      neq: () => ({
+                        maybeSingle: async () => ({
+                          data: { id: 'other-group' },
+                          error: null,
+                        }),
+                      }),
+                    };
+                  },
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await GroupsService.updateGroup(mockSupabase, ownerId, groupId, {
+            name: '50%_Team',
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 409 &&
+          err.code === 'GROUP_NAME_EXISTS'
+      );
+
+      assert.equal(capturedIlikeName, '50\\%\\_Team');
+    });
+
+    it('addMembers should reject non-friend candidates (NOT_FRIENDS)', async () => {
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: { id: groupId, owner_id: ownerId, name: 'Group' },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                in: async () => ({ data: [{ id: memberId }], error: null }),
+              }),
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await GroupsService.addMembers(mockSupabase, ownerId, groupId, {
+            memberId,
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 403 &&
+          err.code === 'NOT_FRIENDS'
       );
     });
   });

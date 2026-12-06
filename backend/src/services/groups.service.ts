@@ -6,6 +6,8 @@ import {
   UpdateGroupInput,
 } from '../schemas/groups.schema';
 import { computeInitials } from './profile.service';
+import { escapeLikePattern } from './auth.service';
+import { FriendsService } from './friends.service';
 import { Database } from '../types/database.types';
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row'];
@@ -263,6 +265,83 @@ export class GroupsService {
   }
 
   /**
+   * Validates that every candidate member ID:
+   * 1. Exists in `profiles`
+   * 2. Has no block relationship with `ownerId`
+   * 3. Is a connected friend of `ownerId`
+   */
+  private static async validateCandidateMembers(
+    client: TypedSupabaseClient,
+    ownerId: string,
+    candidateIds: string[]
+  ): Promise<void> {
+    if (candidateIds.length === 0) {
+      return;
+    }
+
+    // 1. Verify profiles exist
+    const { data: profiles, error: pError } = await client
+      .from('profiles')
+      .select('id')
+      .in('id', candidateIds);
+
+    if (pError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to verify members: ${pError.message}`
+      );
+    }
+
+    const foundProfileIds = new Set((profiles || []).map((p) => p.id));
+    for (const id of candidateIds) {
+      if (!foundProfileIds.has(id)) {
+        throw new AppError(
+          404,
+          'USER_NOT_FOUND',
+          `User with ID "${id}" was not found.`
+        );
+      }
+    }
+
+    // 2. Verify neither user is blocked
+    const { data: blockedRows, error: blockedError } = await client
+      .from('blocked_users')
+      .select('blocker_id, blocked_id')
+      .or(
+        `and(blocker_id.eq.${ownerId},blocked_id.in.(${candidateIds.join(',')})),and(blocked_id.eq.${ownerId},blocker_id.in.(${candidateIds.join(',')}))`
+      );
+
+    if (blockedError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to verify block status: ${blockedError.message}`
+      );
+    }
+
+    if (blockedRows && blockedRows.length > 0) {
+      throw new AppError(
+        403,
+        'USER_BLOCKED',
+        'Cannot add blocked users to a friend group.'
+      );
+    }
+
+    // 3. Verify all candidates are connected friends of ownerId
+    const friendIds = await FriendsService.getUserFriendIds(client, ownerId);
+    for (const id of candidateIds) {
+      if (!friendIds.has(id)) {
+        throw new AppError(
+          403,
+          'NOT_FRIENDS',
+          'Only connected friends can be added to a friend group.'
+        );
+      }
+    }
+  }
+
+  /**
    * [BE-07] Create friend group with optional initial members.
    * Enforces PostgreSQL unique constraint uq_friend_groups_owner_name.
    */
@@ -273,13 +352,21 @@ export class GroupsService {
   ): Promise<FriendGroupResponse> {
     const trimmedName = input.name.trim();
 
-    // 1. Check for existing group name for this owner
-    const { data: existingGroup } = await client
+    // 1. Check for existing group name for this owner (escape SQL LIKE wildcards)
+    const { data: existingGroup, error: existingGroupError } = await client
       .from('friend_groups')
       .select('id')
       .eq('owner_id', ownerId)
-      .ilike('name', trimmedName)
+      .ilike('name', escapeLikePattern(trimmedName))
       .maybeSingle();
+
+    if (existingGroupError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to verify group name uniqueness: ${existingGroupError.message}`
+      );
+    }
 
     if (existingGroup) {
       throw new AppError(
@@ -289,7 +376,13 @@ export class GroupsService {
       );
     }
 
-    // 2. Insert new friend group
+    // 2. Validate initial members before inserting the group
+    const candidateMemberIds = Array.from(
+      new Set((input.memberIds || []).filter((id) => id !== ownerId))
+    );
+    await this.validateCandidateMembers(client, ownerId, candidateMemberIds);
+
+    // 3. Insert new friend group
     const { data: newGroup, error: insertError } = await client
       .from('friend_groups')
       .insert({
@@ -314,40 +407,23 @@ export class GroupsService {
       );
     }
 
-    // 3. Add initial members if provided
-    const candidateMemberIds = Array.from(
-      new Set((input.memberIds || []).filter((id) => id !== ownerId))
-    );
-
+    // 4. Add validated initial members if provided
     if (candidateMemberIds.length > 0) {
-      // Verify blocked users
-      const { data: blockedRows } = await client
-        .from('blocked_users')
-        .select('blocker_id, blocked_id')
-        .or(
-          `and(blocker_id.eq.${ownerId},blocked_id.in.(${candidateMemberIds.join(',')})),and(blocked_id.eq.${ownerId},blocker_id.in.(${candidateMemberIds.join(',')}))`
+      const rowsToInsert = candidateMemberIds.map((mId) => ({
+        group_id: newGroup.id,
+        member_id: mId,
+      }));
+
+      const { error: membersInsertError } = await client
+        .from('friend_group_members')
+        .insert(rowsToInsert);
+
+      if (membersInsertError && membersInsertError.code !== '23505') {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to add initial group members: ${membersInsertError.message}`
         );
-
-      const blockedSet = new Set<string>();
-      for (const row of blockedRows || []) {
-        blockedSet.add(row.blocker_id === ownerId ? row.blocked_id : row.blocker_id);
-      }
-
-      const validMemberIds = candidateMemberIds.filter((id) => !blockedSet.has(id));
-
-      if (validMemberIds.length > 0) {
-        const rowsToInsert = validMemberIds.map((mId) => ({
-          group_id: newGroup.id,
-          member_id: mId,
-        }));
-
-        const { error: membersInsertError } = await client
-          .from('friend_group_members')
-          .insert(rowsToInsert);
-
-        if (membersInsertError && membersInsertError.code !== '23505') {
-          console.warn('[GroupsService] Failed to insert initial members:', membersInsertError);
-        }
       }
     }
 
@@ -365,18 +441,35 @@ export class GroupsService {
   ): Promise<FriendGroupResponse> {
     const currentGroup = await this.getOwnedGroup(client, ownerId, groupId);
 
-    // 1. Handle renaming if provided
+    // 1. Validate candidate members BEFORE modifying group name or deleting existing members
+    let targetMemberIds: string[] | undefined;
+    if (input.memberIds !== undefined) {
+      targetMemberIds = Array.from(
+        new Set(input.memberIds.filter((id) => id !== ownerId))
+      );
+      await this.validateCandidateMembers(client, ownerId, targetMemberIds);
+    }
+
+    // 2. Handle renaming if provided
     if (input.name !== undefined) {
       const trimmedName = input.name.trim();
 
       if (trimmedName.toLowerCase() !== currentGroup.name.toLowerCase()) {
-        const { data: conflict } = await client
+        const { data: conflict, error: conflictError } = await client
           .from('friend_groups')
           .select('id')
           .eq('owner_id', ownerId)
-          .ilike('name', trimmedName)
+          .ilike('name', escapeLikePattern(trimmedName))
           .neq('id', groupId)
           .maybeSingle();
+
+        if (conflictError) {
+          throw new AppError(
+            500,
+            'DATABASE_ERROR',
+            `Failed to verify group name uniqueness: ${conflictError.message}`
+          );
+        }
 
         if (conflict) {
           throw new AppError(
@@ -412,19 +505,23 @@ export class GroupsService {
       }
     }
 
-    // 2. Handle member synchronization if memberIds provided
-    if (input.memberIds !== undefined) {
-      const targetMemberIds = Array.from(
-        new Set(input.memberIds.filter((id) => id !== ownerId))
-      );
-
-      // Delete existing group members
-      await client
+    // 3. Handle member synchronization if memberIds provided
+    if (targetMemberIds !== undefined) {
+      // Delete existing group members only after validation succeeded
+      const { error: deleteError } = await client
         .from('friend_group_members')
         .delete()
         .eq('group_id', groupId);
 
-      // Insert new members
+      if (deleteError) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to update group members: ${deleteError.message}`
+        );
+      }
+
+      // Insert validated new members
       if (targetMemberIds.length > 0) {
         const rowsToInsert = targetMemberIds.map((mId) => ({
           group_id: groupId,
@@ -509,44 +606,10 @@ export class GroupsService {
       );
     }
 
-    // 2. Verify profiles exist
-    const { data: profiles, error: pError } = await client
-      .from('profiles')
-      .select('id')
-      .in('id', candidateIds);
+    // 2. Verify profiles exist, are not blocked, and are connected friends
+    await this.validateCandidateMembers(client, ownerId, candidateIds);
 
-    if (pError) {
-      throw new AppError(
-        500,
-        'DATABASE_ERROR',
-        `Failed to verify members: ${pError.message}`
-      );
-    }
-
-    const foundProfileIds = new Set((profiles || []).map((p) => p.id));
-    for (const id of candidateIds) {
-      if (!foundProfileIds.has(id)) {
-        throw new AppError(404, 'USER_NOT_FOUND', `User with ID "${id}" was not found.`);
-      }
-    }
-
-    // 3. Verify neither user is blocked
-    const { data: blockedRows } = await client
-      .from('blocked_users')
-      .select('blocker_id, blocked_id')
-      .or(
-        `and(blocker_id.eq.${ownerId},blocked_id.in.(${candidateIds.join(',')})),and(blocked_id.eq.${ownerId},blocker_id.in.(${candidateIds.join(',')}))`
-      );
-
-    if (blockedRows && blockedRows.length > 0) {
-      throw new AppError(
-        403,
-        'USER_BLOCKED',
-        'Cannot add blocked users to a friend group.'
-      );
-    }
-
-    // 4. Check existing members
+    // 3. Check existing members
     const { data: existingMembers, error: emError } = await client
       .from('friend_group_members')
       .select('member_id')
