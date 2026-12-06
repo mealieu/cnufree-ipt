@@ -912,7 +912,7 @@ export class FriendsService {
       );
     }
 
-    // 5. Update request status to 'accepted'
+    // 5. Update request status to 'accepted' atomically (prevents concurrent double-accept race)
     const { data: updatedRequest, error: updateError } = await client
       .from('friend_requests')
       .update({
@@ -920,14 +920,24 @@ export class FriendsService {
         updated_at: new Date().toISOString(),
       })
       .eq('id', requestId)
+      .eq('receiver_id', currentUserId)
+      .eq('status', 'pending')
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       throw new AppError(
         500,
         'DATABASE_ERROR',
         `Failed to update friend request status: ${updateError.message}`
+      );
+    }
+
+    if (!updatedRequest) {
+      throw new AppError(
+        409,
+        'ALREADY_ACCEPTED',
+        'This friend request has already been processed.'
       );
     }
 
@@ -1072,14 +1082,24 @@ export class FriendsService {
         updated_at: new Date().toISOString(),
       })
       .eq('id', requestId)
+      .eq('receiver_id', currentUserId)
+      .eq('status', 'pending')
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       throw new AppError(
         500,
         'DATABASE_ERROR',
         `Failed to decline friend request: ${updateError.message}`
+      );
+    }
+
+    if (!updatedRequest) {
+      throw new AppError(
+        409,
+        'INVALID_REQUEST_STATUS',
+        'This friend request is no longer pending.'
       );
     }
 
@@ -1152,14 +1172,24 @@ export class FriendsService {
         updated_at: new Date().toISOString(),
       })
       .eq('id', requestId)
+      .eq('sender_id', currentUserId)
+      .eq('status', 'pending')
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       throw new AppError(
         500,
         'DATABASE_ERROR',
         `Failed to cancel friend request: ${updateError.message}`
+      );
+    }
+
+    if (!updatedRequest) {
+      throw new AppError(
+        409,
+        'INVALID_REQUEST_STATUS',
+        'This friend request is no longer pending.'
       );
     }
 
