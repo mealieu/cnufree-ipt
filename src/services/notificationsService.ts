@@ -14,6 +14,7 @@ interface BackendActorPreview {
   username: string;
   avatarUrl: string | null;
   initials: string;
+  bio?: string;
 }
 
 interface BackendFormattedNotification {
@@ -33,6 +34,7 @@ interface BackendFormattedNotification {
   metadata?: Record<string, unknown>;
   requestId?: string | null;
   requestStatus?: NotificationItem['requestStatus'];
+  mutualFriendsCount?: number;
 }
 
 interface BackendListNotificationsData {
@@ -223,6 +225,7 @@ function mapBackendNotification(
     actorUsername,
     actorInitials,
     actorAvatarUrl: row.actor?.avatarUrl ?? null,
+    actorBio: row.actor?.bio || '',
     actionText: row.actionText || row.title || 'sent you an update',
     detailText: row.detailText || actorUsername,
     badgeLabel,
@@ -231,6 +234,7 @@ function mapBackendNotification(
     createdAtOrder,
     timeGroup: row.timeGroup || 'TODAY',
     isRead: Boolean(row.isRead),
+    mutualFriendsCount: row.mutualFriendsCount,
     requestId,
     requestStatus,
     targetScreen: row.targetScreen || 'friends_list',

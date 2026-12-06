@@ -44,6 +44,7 @@ export interface ActorPreview {
   username: string;
   avatarUrl: string | null;
   initials: string;
+  bio?: string;
 }
 
 export type FriendRequestNotificationStatus =
@@ -69,6 +70,7 @@ export interface FormattedNotificationResponse {
   metadata: Record<string, unknown>;
   requestId?: string | null;
   requestStatus?: FriendRequestNotificationStatus | null;
+  mutualFriendsCount?: number;
 }
 
 /**

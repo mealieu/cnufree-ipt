@@ -46,6 +46,7 @@ export interface NotificationItem {
   actorUsername: string;
   actorInitials: string;
   actorAvatarUrl?: string | null;
+  actorBio?: string;
   actionText: string; // e.g. "sent you a friend request", "accepted your friend request", "updated her schedule"
   detailText: string; // e.g. "@Lalah · 3 mutual friends", "Free Tue 8:00AM – 10:00AM", "Schedule is private"
   badgeLabel: string; // e.g. "Friend request", "Accepted", "Schedule update", "No access"

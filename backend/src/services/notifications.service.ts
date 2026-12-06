@@ -23,12 +23,16 @@ export class NotificationService {
     actorProfile?: {
       id: string;
       full_name: string;
+      first_name?: string;
+      last_name?: string;
       username: string;
       avatar_url: string | null;
+      bio?: string;
     } | null,
     extra?: {
       requestId?: string | null;
       requestStatus?: FriendRequestNotificationStatus | null;
+      mutualFriendsCount?: number;
     }
   ): FormattedNotificationResponse {
     const { timeGroup, timestampLabel } = formatNotificationTimestamps(
@@ -36,9 +40,21 @@ export class NotificationService {
     );
 
     const actorFullName =
-      actorProfile?.full_name || actorProfile?.username || 'A user';
-    const actorUsername = actorProfile?.username || '';
-    const actorInitials = computeInitials(null, null, actorFullName);
+      actorProfile?.full_name ||
+      `${actorProfile?.first_name || ''} ${actorProfile?.last_name || ''}`.trim() ||
+      actorProfile?.username ||
+      'A user';
+    const rawUsername = (actorProfile?.username || '').trim();
+    const actorUsername = rawUsername
+      ? rawUsername.startsWith('@')
+        ? rawUsername
+        : `@${rawUsername}`
+      : '';
+    const actorInitials = computeInitials(
+      actorProfile?.first_name ?? null,
+      actorProfile?.last_name ?? null,
+      actorFullName
+    );
 
     let actionText = '';
     let badgeLabel = 'Notification';
@@ -66,6 +82,12 @@ export class NotificationService {
         ? (extra?.requestStatus ?? metaRequestStatus ?? 'pending')
         : null;
 
+    const mutualCount = extra?.mutualFriendsCount;
+    const mutualLabel =
+      typeof mutualCount === 'number' && mutualCount > 0
+        ? `${mutualCount} ${mutualCount === 1 ? 'mutual friend' : 'mutual friends'}`
+        : null;
+
     switch (row.category) {
       case 'friend_request_received':
         actionText = 'sent you a friend request';
@@ -73,29 +95,49 @@ export class NotificationService {
           badgeLabel = 'Accepted';
           targetScreen = 'friends_list';
           if (detailText.toLowerCase().includes('sent you a friend request')) {
-            detailText = 'You accepted this friend request · Now in your Friends';
+            detailText = actorUsername
+              ? `${actorUsername} · You accepted · Now in your Friends`
+              : 'You accepted this friend request · Now in your Friends';
           }
         } else if (resolvedRequestStatus === 'declined') {
           badgeLabel = 'Declined';
           targetScreen = 'friend_requests';
           if (detailText.toLowerCase().includes('sent you a friend request')) {
-            detailText = 'You declined this friend request.';
+            detailText = actorUsername
+              ? `${actorUsername} · You declined this request`
+              : 'You declined this friend request.';
           }
         } else if (resolvedRequestStatus === 'cancelled') {
           badgeLabel = 'Cancelled';
           targetScreen = 'friend_requests';
           if (detailText.toLowerCase().includes('sent you a friend request')) {
-            detailText = 'This friend request was cancelled.';
+            detailText = actorUsername
+              ? `${actorUsername} · Request cancelled`
+              : 'This friend request was cancelled.';
           }
         } else {
           badgeLabel = 'Friend request';
           targetScreen = 'friend_requests';
+          if (detailText.toLowerCase().includes('sent you a friend request')) {
+            if (actorUsername && mutualLabel) {
+              detailText = `${actorUsername} · ${mutualLabel}`;
+            } else if (actorUsername) {
+              detailText = actorUsername;
+            } else if (mutualLabel) {
+              detailText = mutualLabel;
+            }
+          }
         }
         break;
       case 'friend_request_accepted':
         actionText = 'accepted your friend request';
         badgeLabel = 'Accepted';
         targetScreen = 'friends_list';
+        if (detailText.toLowerCase().includes('accepted your friend request')) {
+          detailText = actorUsername
+            ? `${actorUsername} · Now in your Friends`
+            : 'Now in your Friends';
+        }
         break;
       case 'friend_schedule_updated':
         if (metadata.type === 'availability_ping') {
@@ -106,6 +148,11 @@ export class NotificationService {
           actionText = 'updated their schedule';
           badgeLabel = 'Schedule update';
           targetScreen = 'friend_schedule';
+          if (detailText.toLowerCase().includes('updated their schedule')) {
+            detailText = actorUsername
+              ? `${actorUsername} · Tap to view schedule`
+              : 'Tap to view updated schedule';
+          }
         }
         break;
       default:
@@ -134,11 +181,15 @@ export class NotificationService {
             username: actorUsername,
             avatarUrl: actorProfile.avatar_url,
             initials: actorInitials,
+            bio: actorProfile.bio || '',
           }
         : null,
       metadata,
       ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),
       ...(resolvedRequestStatus ? { requestStatus: resolvedRequestStatus } : {}),
+      ...(typeof mutualCount === 'number'
+        ? { mutualFriendsCount: mutualCount }
+        : {}),
     };
   }
 
@@ -225,15 +276,18 @@ export class NotificationService {
       {
         id: string;
         full_name: string;
+        first_name?: string;
+        last_name?: string;
         username: string;
         avatar_url: string | null;
+        bio?: string;
       }
     >();
 
     if (actorIds.length > 0) {
       const { data: profiles, error: profileErr } = await client
         .from('profiles')
-        .select('id, full_name, username, avatar_url')
+        .select('id, full_name, first_name, last_name, username, avatar_url, bio')
         .in('id', actorIds);
 
       if (profileErr) {
@@ -248,6 +302,53 @@ export class NotificationService {
         for (const p of profiles) {
           profileMap.set(p.id, p);
         }
+      }
+    }
+
+    // Batch-compute mutual friends counts for notification actors
+    const mutualCountByActor = new Map<string, number>();
+    if (actorIds.length > 0) {
+      const [{ data: myFriendships }, { data: actorFriendships }] =
+        await Promise.all([
+          client
+            .from('friendships')
+            .select('user_id_1, user_id_2')
+            .or(`user_id_1.eq.${userId},user_id_2.eq.${userId}`),
+          client
+            .from('friendships')
+            .select('user_id_1, user_id_2')
+            .or(
+              `user_id_1.in.(${actorIds.join(',')}),user_id_2.in.(${actorIds.join(',')})`
+            ),
+        ]);
+
+      const myFriendsSet = new Set<string>();
+      for (const f of myFriendships || []) {
+        myFriendsSet.add(f.user_id_1 === userId ? f.user_id_2 : f.user_id_1);
+      }
+
+      const actorFriendsMap = new Map<string, Set<string>>();
+      for (const aId of actorIds) {
+        actorFriendsMap.set(aId, new Set());
+      }
+      for (const f of actorFriendships || []) {
+        if (actorFriendsMap.has(f.user_id_1)) {
+          actorFriendsMap.get(f.user_id_1)!.add(f.user_id_2);
+        }
+        if (actorFriendsMap.has(f.user_id_2)) {
+          actorFriendsMap.get(f.user_id_2)!.add(f.user_id_1);
+        }
+      }
+
+      for (const aId of actorIds) {
+        let count = 0;
+        const theirFriends = actorFriendsMap.get(aId) || new Set();
+        for (const fId of theirFriends) {
+          if (fId !== userId && myFriendsSet.has(fId)) {
+            count += 1;
+          }
+        }
+        mutualCountByActor.set(aId, count);
       }
     }
 
@@ -313,12 +414,17 @@ export class NotificationService {
       return this.formatNotification(
         row,
         row.actor_id ? profileMap.get(row.actor_id) : null,
-        row.category === 'friend_request_received'
-          ? {
-              requestId: matchedRequest?.id ?? metaReqId,
-              requestStatus: matchedRequest?.status ?? undefined,
-            }
-          : undefined
+        {
+          ...(row.category === 'friend_request_received'
+            ? {
+                requestId: matchedRequest?.id ?? metaReqId,
+                requestStatus: matchedRequest?.status ?? undefined,
+              }
+            : {}),
+          mutualFriendsCount: row.actor_id
+            ? mutualCountByActor.get(row.actor_id)
+            : undefined,
+        }
       );
     });
 
@@ -367,14 +473,17 @@ export class NotificationService {
   ): Promise<{
     id: string;
     full_name: string;
+    first_name?: string;
+    last_name?: string;
     username: string;
     avatar_url: string | null;
+    bio?: string;
   } | null> {
     if (!actorId) return null;
 
     const { data, error } = await client
       .from('profiles')
-      .select('id, full_name, username, avatar_url')
+      .select('id, full_name, first_name, last_name, username, avatar_url, bio')
       .eq('id', actorId)
       .maybeSingle();
 
