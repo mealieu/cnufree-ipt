@@ -13,6 +13,23 @@ export const listNotificationsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   filter: z.enum(['all', 'unread']).default('all'),
   category: z.enum(NOTIFICATION_CATEGORIES).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine(
+      (tz) => {
+        try {
+          Intl.DateTimeFormat(undefined, { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'Invalid IANA timezone identifier.' }
+    )
+    .optional(),
 });
 
 export type ListNotificationsQueryInput = z.infer<
@@ -73,10 +90,40 @@ export interface FormattedNotificationResponse {
   mutualFriendsCount?: number;
 }
 
+function formatCalendarDateKey(date: Date, timezone?: string): string {
+  if (timezone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: timezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(date);
+      const year = parts.find((p) => p.type === 'year')?.value;
+      const month = parts.find((p) => p.type === 'month')?.value;
+      const day = parts.find((p) => p.type === 'day')?.value;
+      if (year && month && day) {
+        return `${year}-${month}-${day}`;
+      }
+    } catch {
+      // Fall back to local date formatting below
+    }
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 /**
  * Computes time group ('TODAY' | 'YESTERDAY' | 'EARLIER') and human-friendly relative label ("5m ago").
+ * Uses the caller's IANA timezone when provided so day boundaries match the user's local calendar date.
  */
-export function formatNotificationTimestamps(createdAtIso: string): {
+export function formatNotificationTimestamps(
+  createdAtIso: string,
+  timezone?: string
+): {
   timeGroup: 'TODAY' | 'YESTERDAY' | 'EARLIER';
   timestampLabel: string;
 } {
@@ -101,20 +148,18 @@ export function formatNotificationTimestamps(createdAtIso: string): {
     timestampLabel = `${diffDays}d ago`;
   }
 
-  // Time group
-  const isToday =
-    createdDate.getDate() === now.getDate() &&
-    createdDate.getMonth() === now.getMonth() &&
-    createdDate.getFullYear() === now.getFullYear();
+  // Time group in client timezone (or local timezone fallback)
+  const createdKey = formatCalendarDateKey(createdDate, timezone);
+  const todayKey = formatCalendarDateKey(now, timezone);
+  const yesterdayDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const yesterdayKey = formatCalendarDateKey(yesterdayDate, timezone);
 
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const isYesterday =
-    createdDate.getDate() === yesterday.getDate() &&
-    createdDate.getMonth() === yesterday.getMonth() &&
-    createdDate.getFullYear() === yesterday.getFullYear();
-
-  const timeGroup = isToday ? 'TODAY' : isYesterday ? 'YESTERDAY' : 'EARLIER';
+  const timeGroup =
+    createdKey === todayKey
+      ? 'TODAY'
+      : createdKey === yesterdayKey
+        ? 'YESTERDAY'
+        : 'EARLIER';
 
   return { timeGroup, timestampLabel };
 }

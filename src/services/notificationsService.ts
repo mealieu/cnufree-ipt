@@ -119,6 +119,42 @@ async function requestJson<T>(
   return (payload.data ?? {}) as T;
 }
 
+function resolveClientTimezone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz && tz.trim().length > 0 ? tz : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function computeLocalTimeGroup(
+  createdAtIso: string | undefined,
+  fallback: NotificationTimeGroup
+): NotificationTimeGroup {
+  if (!createdAtIso) return fallback;
+  const created = new Date(createdAtIso);
+  if (Number.isNaN(created.getTime())) return fallback;
+
+  const now = new Date();
+  const isSameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+
+  if (isSameDay(created, now)) {
+    return 'TODAY';
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (isSameDay(created, yesterday)) {
+    return 'YESTERDAY';
+  }
+
+  return 'EARLIER';
+}
+
 function normalizeHandle(username?: string | null): string {
   const trimmed = (username || '').trim();
   if (!trimmed) return '';
@@ -232,7 +268,7 @@ function mapBackendNotification(
     category,
     timestampLabel: row.timestampLabel || 'Just now',
     createdAtOrder,
-    timeGroup: row.timeGroup || 'TODAY',
+    timeGroup: computeLocalTimeGroup(row.createdAt, row.timeGroup || 'TODAY'),
     isRead: Boolean(row.isRead),
     mutualFriendsCount: row.mutualFriendsCount,
     requestId,
@@ -277,6 +313,10 @@ export const notificationsService = {
     }
     params.set('page', String(options?.page || 1));
     params.set('limit', String(options?.limit || 50));
+    const timezone = resolveClientTimezone();
+    if (timezone) {
+      params.set('timezone', timezone);
+    }
 
     const data = await requestJson<BackendListNotificationsData>(
       `/notifications?${params.toString()}`,

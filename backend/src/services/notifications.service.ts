@@ -33,10 +33,12 @@ export class NotificationService {
       requestId?: string | null;
       requestStatus?: FriendRequestNotificationStatus | null;
       mutualFriendsCount?: number;
+      timezone?: string;
     }
   ): FormattedNotificationResponse {
     const { timeGroup, timestampLabel } = formatNotificationTimestamps(
-      row.created_at
+      row.created_at,
+      extra?.timezone
     );
 
     const actorFullName =
@@ -424,6 +426,7 @@ export class NotificationService {
           mutualFriendsCount: row.actor_id
             ? mutualCountByActor.get(row.actor_id)
             : undefined,
+          timezone: query.timezone,
         }
       );
     });
