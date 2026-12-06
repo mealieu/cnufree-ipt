@@ -6,6 +6,7 @@ import {
   SendFriendRequestInput,
 } from '../schemas/friends.schema';
 import { computeInitials } from './profile.service';
+import { escapeLikePattern } from './auth.service';
 import { NotificationService } from './notifications.service';
 import { Database } from '../types/database.types';
 
@@ -87,6 +88,17 @@ export function getCanonicalPair(userA: string, userB: string): { user1: string;
   return userA < userB
     ? { user1: userA, user2: userB }
     : { user1: userB, user2: userA };
+}
+
+/**
+ * Escapes a search term for safe use inside a PostgREST `.or(...)` `ilike` filter.
+ * Escapes SQL LIKE wildcards (`\`, `%`, `_`) and PostgREST quoted-value characters (`\`, `"`),
+ * wrapping the pattern in `"%...%"` so commas and parentheses cannot inject extra filter clauses.
+ */
+export function buildPostgrestIlikePattern(rawTerm: string): string {
+  const sqlEscaped = escapeLikePattern(rawTerm);
+  const postgrestQuoted = sqlEscaped.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"%${postgrestQuoted}%"`;
 }
 
 export class FriendsService {
@@ -176,18 +188,27 @@ export class FriendsService {
     const { allBlocked } = await this.getBlockedUserIds(client, currentUserId);
     const myFriendIds = await this.getUserFriendIds(client, currentUserId);
 
-    // 2. Query profiles
+    // 2. Query profiles (exclude caller and blocked users before pagination)
+    const excludedIds = Array.from(new Set([currentUserId, ...allBlocked]));
     let profilesQuery = client
       .from('profiles')
-      .select('id, full_name, first_name, last_name, username, avatar_url, bio')
-      .neq('id', currentUserId);
+      .select('id, full_name, first_name, last_name, username, avatar_url, bio');
+
+    if (excludedIds.length === 1) {
+      profilesQuery = profilesQuery.neq('id', currentUserId);
+    } else {
+      profilesQuery = profilesQuery.not('id', 'in', `(${excludedIds.join(',')})`);
+    }
 
     if (searchTerm) {
       // Clean leading '@' if user searched with '@username'
-      const cleanTerm = searchTerm.replace(/^@/, '');
-      profilesQuery = profilesQuery.or(
-        `username.ilike.%${cleanTerm}%,full_name.ilike.%${cleanTerm}%,first_name.ilike.%${cleanTerm}%,last_name.ilike.%${cleanTerm}%`
-      );
+      const cleanTerm = searchTerm.replace(/^@/, '').trim();
+      if (cleanTerm) {
+        const pattern = buildPostgrestIlikePattern(cleanTerm);
+        profilesQuery = profilesQuery.or(
+          `username.ilike.${pattern},full_name.ilike.${pattern},first_name.ilike.${pattern},last_name.ilike.${pattern}`
+        );
+      }
     }
 
     profilesQuery = profilesQuery
@@ -418,7 +439,7 @@ export class FriendsService {
       const { data: targetProfile, error: userError } = await client
         .from('profiles')
         .select('id, username')
-        .ilike('username', cleanUsername)
+        .ilike('username', escapeLikePattern(cleanUsername))
         .maybeSingle();
 
       if (userError) {

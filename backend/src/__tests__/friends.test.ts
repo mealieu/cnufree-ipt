@@ -13,6 +13,7 @@ import {
   userIdParamsSchema,
 } from '../schemas/friends.schema';
 import {
+  buildPostgrestIlikePattern,
   FriendsService,
   getCanonicalPair,
 } from '../services/friends.service';
@@ -30,6 +31,29 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
       const pair2 = getCanonicalPair(uB, uA);
       assert.equal(pair2.user1, uA);
       assert.equal(pair2.user2, uB);
+    });
+  });
+
+  describe('buildPostgrestIlikePattern', () => {
+    it('should wrap normal search terms in quoted ILIKE wildcards', () => {
+      assert.equal(buildPostgrestIlikePattern('deborah'), '"%deborah%"');
+    });
+
+    it('should escape SQL LIKE wildcards (%, _, \\) for PostgREST quoted filters', () => {
+      assert.equal(buildPostgrestIlikePattern('john_doe'), '"%john\\\\_doe%"');
+      assert.equal(buildPostgrestIlikePattern('100%'), '"%100\\\\%%"');
+      assert.equal(buildPostgrestIlikePattern('a\\b'), '"%a\\\\\\\\b%"');
+    });
+
+    it('should safely quote PostgREST filter delimiters (commas, parens, quotes)', () => {
+      assert.equal(
+        buildPostgrestIlikePattern('a,id.neq.0'),
+        '"%a,id.neq.0%"'
+      );
+      assert.equal(
+        buildPostgrestIlikePattern('foo)"bar('),
+        '"%foo)\\"bar(%"'
+      );
     });
   });
 
@@ -73,9 +97,14 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
       assert.equal(parsed.receiverId, validUuid);
     });
 
-    it('should accept valid username', () => {
+    it('should accept valid username with or without leading @', () => {
       const parsed = sendFriendRequestSchema.parse({ username: 'kai_pagod' });
       assert.equal(parsed.username, 'kai_pagod');
+
+      const parsedWithAt = sendFriendRequestSchema.parse({
+        username: '  @kai_pagod  ',
+      });
+      assert.equal(parsedWithAt.username, 'kai_pagod');
     });
 
     it('should reject completely empty request payloads', () => {
@@ -92,6 +121,18 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
       );
       assert.throws(
         () => sendFriendRequestSchema.parse({ username: 'ab' }),
+        /Username must be 3-30 characters/
+      );
+      assert.throws(
+        () => sendFriendRequestSchema.parse({ username: '@ab' }),
+        /Username must be 3-30 characters/
+      );
+      assert.throws(
+        () => sendFriendRequestSchema.parse({ username: '@@kai_pagod' }),
+        /Username must be 3-30 characters/
+      );
+      assert.throws(
+        () => sendFriendRequestSchema.parse({ username: '@' }),
         /Username must be 3-30 characters/
       );
     });
@@ -508,6 +549,125 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
           err.statusCode === 400 &&
           err.code === 'CANNOT_BLOCK_SELF'
       );
+    });
+
+    it('searchUsers should escape filter injection / wildcards and exclude blocked users before pagination', async () => {
+      const blockedId = '33333333-3333-3333-3333-333333333333';
+      const calls: string[] = [];
+      let capturedOrFilter = '';
+      let capturedNotArgs: [string, string, string] | null = null;
+      let capturedRange: [number, number] | null = null;
+
+      const profilesChain: any = {
+        neq: () => {
+          calls.push('neq');
+          return profilesChain;
+        },
+        not: (col: string, op: string, val: string) => {
+          calls.push('not');
+          capturedNotArgs = [col, op, val];
+          return profilesChain;
+        },
+        or: (filter: string) => {
+          calls.push('or');
+          capturedOrFilter = filter;
+          return profilesChain;
+        },
+        order: () => {
+          calls.push('order');
+          return profilesChain;
+        },
+        range: async (from: number, to: number) => {
+          calls.push('range');
+          capturedRange = [from, to];
+          return { data: [], error: null };
+        },
+      };
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({
+                  data: [{ blocker_id: callerId, blocked_id: blockedId }],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: () => profilesChain,
+            };
+          }
+          return {};
+        },
+      };
+
+      const results = await FriendsService.searchUsers(mockSupabase, callerId, {
+        q: '@john_doe,id.neq.0',
+        limit: 10,
+        offset: 5,
+      });
+
+      assert.deepEqual(results, []);
+      assert.deepEqual(capturedNotArgs, [
+        'id',
+        'in',
+        `(${callerId},${blockedId})`,
+      ]);
+      assert.ok(
+        calls.indexOf('not') < calls.indexOf('range'),
+        'Blocked users must be excluded before range pagination'
+      );
+      assert.deepEqual(capturedRange, [5, 14]);
+      assert.equal(
+        capturedOrFilter,
+        'username.ilike."%john\\\\_doe,id.neq.0%",full_name.ilike."%john\\\\_doe,id.neq.0%",first_name.ilike."%john\\\\_doe,id.neq.0%",last_name.ilike."%john\\\\_doe,id.neq.0%"'
+      );
+    });
+
+    it('sendFriendRequest should escape LIKE wildcards when resolving a user by username', async () => {
+      let capturedIlikePattern = '';
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                ilike: (_col: string, pattern: string) => {
+                  capturedIlikePattern = pattern;
+                  return {
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  };
+                },
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await FriendsService.sendFriendRequest(mockSupabase, callerId, {
+            username: '@kai_pagod',
+          });
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 404 &&
+          err.code === 'USER_NOT_FOUND'
+      );
+
+      assert.equal(capturedIlikePattern, 'kai\\_pagod');
     });
   });
 });
