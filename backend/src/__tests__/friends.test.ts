@@ -1012,6 +1012,321 @@ describe('[BE-06] Friend Discovery & Connection - Unit & Schema Tests', () => {
       assert.equal(blocked[0].id, blockedNewer);
       assert.equal(blocked[1].id, blockedOlder);
     });
+
+    it('sendFriendRequest should insert a fresh pending request row instead of reviving stale rows', async () => {
+      let insertedPayload: any = null;
+      let updateCalled = false;
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: (_col: string, val: string) => ({
+                  maybeSingle: async () => ({
+                    data:
+                      val === targetId
+                        ? {
+                            id: targetId,
+                            username: 'target_user',
+                            full_name: 'Target User',
+                            first_name: 'Target',
+                            last_name: 'User',
+                            avatar_url: null,
+                            bio: '',
+                            notify_friend_requests: false,
+                          }
+                        : {
+                            id: callerId,
+                            username: 'caller_user',
+                            full_name: 'Caller User',
+                            first_name: 'Caller',
+                            last_name: 'User',
+                            avatar_url: null,
+                          },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  }),
+                }),
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friend_requests') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: () => ({
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+              update: () => {
+                updateCalled = true;
+                throw new Error('Should not update prior friend_requests row');
+              },
+              insert: (payload: any) => {
+                insertedPayload = payload;
+                return {
+                  select: () => ({
+                    single: async () => ({
+                      data: {
+                        id: 'fresh-req-id',
+                        sender_id: callerId,
+                        receiver_id: targetId,
+                        status: 'pending',
+                        created_at: '2026-12-06T09:05:00Z',
+                      },
+                      error: null,
+                    }),
+                  }),
+                };
+              },
+            };
+          }
+          return {};
+        },
+      };
+
+      const res = await FriendsService.sendFriendRequest(
+        mockSupabase,
+        callerId,
+        { receiverId: targetId }
+      );
+
+      assert.equal(updateCalled, false);
+      assert.deepEqual(insertedPayload, {
+        sender_id: callerId,
+        receiver_id: targetId,
+        status: 'pending',
+      });
+      assert.equal(res.id, 'fresh-req-id');
+      assert.equal(res.requestedAt, '2026-12-06T09:05:00Z');
+    });
+
+    it('acceptFriendRequest should revert request status to pending if friendship insert fails', async () => {
+      const updatedStatuses: string[] = [];
+
+      const mockSupabase: any = {
+        from: (table: string) => {
+          if (table === 'friend_requests') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'req-rollback',
+                      sender_id: targetId,
+                      receiver_id: callerId,
+                      status: 'pending',
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: (payload: any) => {
+                updatedStatuses.push(payload.status);
+                return {
+                  eq: () => ({
+                    eq: () => ({
+                      eq: () => ({
+                        select: () => ({
+                          maybeSingle: async () => ({
+                            data: {
+                              id: 'req-rollback',
+                              sender_id: targetId,
+                              receiver_id: callerId,
+                              status: payload.status,
+                            },
+                            error: null,
+                          }),
+                        }),
+                        then: (resolve: any) =>
+                          resolve({ data: null, error: null }),
+                      }),
+                    }),
+                  }),
+                };
+              },
+            };
+          }
+          if (table === 'blocked_users') {
+            return {
+              select: () => ({
+                or: async () => ({ data: [], error: null }),
+              }),
+            };
+          }
+          if (table === 'friendships') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({ data: null, error: null }),
+                  }),
+                }),
+              }),
+              insert: () => ({
+                select: () => ({
+                  single: async () => ({
+                    data: null,
+                    error: { code: '50000', message: 'disk full' },
+                  }),
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await assert.rejects(
+        async () => {
+          await FriendsService.acceptFriendRequest(
+            mockSupabase,
+            callerId,
+            'req-rollback'
+          );
+        },
+        (err: any) =>
+          err instanceof AppError &&
+          err.statusCode === 500 &&
+          err.code === 'DATABASE_ERROR'
+      );
+
+      assert.deepEqual(updatedStatuses, ['accepted', 'pending']);
+    });
+
+    it('removeFriend should clean up both users friend groups and bidirectional schedule permissions', async () => {
+      const callerGroupId = 'aaaa1111-1111-1111-1111-111111111111';
+      const targetGroupId = 'bbbb2222-2222-2222-2222-222222222222';
+      const groupDeletes: Array<{ groupIds: string[]; memberId: string }> = [];
+      let schedulePermDeleteOr = '';
+
+      const mockClient: any = {
+        from: (table: string) => {
+          if (table === 'friendships') {
+            return {
+              delete: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    select: async () => ({
+                      data: [{ id: 'fs-deleted' }],
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === 'friend_requests') {
+            return {
+              delete: () => ({
+                or: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: async (_col: string, ownerId: string) => ({
+                  data:
+                    ownerId === callerId ? [{ id: callerGroupId }] : [],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friend_group_members') {
+            return {
+              delete: () => ({
+                in: (_col: string, groupIds: string[]) => ({
+                  eq: async (_col2: string, memberId: string) => {
+                    groupDeletes.push({ groupIds, memberId });
+                    return { error: null };
+                  },
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      const mockAdminClient: any = {
+        from: (table: string) => {
+          if (table === 'friend_groups') {
+            return {
+              select: () => ({
+                eq: async (_col: string, ownerId: string) => ({
+                  data:
+                    ownerId === targetId ? [{ id: targetGroupId }] : [],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === 'friend_group_members') {
+            return {
+              delete: () => ({
+                in: (_col: string, groupIds: string[]) => ({
+                  eq: async (_col2: string, memberId: string) => {
+                    groupDeletes.push({ groupIds, memberId });
+                    return { error: null };
+                  },
+                }),
+              }),
+            };
+          }
+          if (table === 'schedule_permissions') {
+            return {
+              delete: () => ({
+                or: async (filter: string) => {
+                  schedulePermDeleteOr = filter;
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          return {};
+        },
+      };
+
+      await FriendsService.removeFriend(
+        mockClient,
+        callerId,
+        targetId,
+        mockAdminClient
+      );
+
+      assert.deepEqual(groupDeletes, [
+        { groupIds: [callerGroupId], memberId: targetId },
+        { groupIds: [targetGroupId], memberId: callerId },
+      ]);
+      assert.equal(
+        schedulePermDeleteOr,
+        `and(owner_id.eq.${callerId},target_user_id.eq.${targetId}),and(owner_id.eq.${targetId},target_user_id.eq.${callerId})`
+      );
+    });
   });
 });
 

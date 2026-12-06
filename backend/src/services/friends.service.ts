@@ -1,4 +1,4 @@
-import { TypedSupabaseClient } from '../config/supabase';
+import { supabaseAdmin, TypedSupabaseClient } from '../config/supabase';
 import { AppError } from '../middleware/errorHandler';
 import {
   ListFriendRequestsQueryInput,
@@ -627,13 +627,21 @@ export class FriendsService {
     }
 
     // 6. Check if incoming request is already pending from target user to caller
-    const { data: incomingPending } = await client
+    const { data: incomingPending, error: incomingError } = await client
       .from('friend_requests')
       .select('id')
       .eq('sender_id', targetUserId)
       .eq('receiver_id', currentUserId)
       .eq('status', 'pending')
       .maybeSingle();
+
+    if (incomingError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to check incoming friend requests: ${incomingError.message}`
+      );
+    }
 
     if (incomingPending) {
       throw new AppError(
@@ -645,13 +653,21 @@ export class FriendsService {
 
     // 7. Check for existing pending request from caller to target user
     // (Backed by PostgreSQL unique index uq_friend_requests_pending_pair)
-    const { data: outgoingPending } = await client
+    const { data: outgoingPending, error: outgoingError } = await client
       .from('friend_requests')
       .select('id')
       .eq('sender_id', currentUserId)
       .eq('receiver_id', targetUserId)
       .eq('status', 'pending')
       .maybeSingle();
+
+    if (outgoingError) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to check outgoing friend requests: ${outgoingError.message}`
+      );
+    }
 
     if (outgoingPending) {
       throw new AppError(
@@ -661,73 +677,37 @@ export class FriendsService {
       );
     }
 
-    // 8. Insert or revive friend request
-    // Check if an earlier non-pending request exists (e.g., declined or cancelled) to update, or insert new
-    const { data: priorRequest } = await client
+    // 8. Always insert a fresh pending friend request row.
+    // Partial unique index uq_friend_requests_pending_pair allows new pending rows after
+    // historical declined/cancelled rows, ensuring a fresh created_at timestamp and unique
+    // requestId for notification deduplication without .maybeSingle() multi-row errors.
+    const { data: newReq, error: insertError } = await client
       .from('friend_requests')
-      .select('id')
-      .eq('sender_id', currentUserId)
-      .eq('receiver_id', targetUserId)
-      .maybeSingle();
+      .insert({
+        sender_id: currentUserId,
+        receiver_id: targetUserId,
+        status: 'pending',
+      })
+      .select()
+      .single();
 
-    let savedRequestId: string;
-    let savedCreatedAt: string = new Date().toISOString();
-
-    if (priorRequest) {
-      const { data: updatedReq, error: updateError } = await client
-        .from('friend_requests')
-        .update({
-          status: 'pending',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', priorRequest.id)
-        .select()
-        .single();
-
-      if (updateError) {
-        if (updateError.code === '23505') {
-          throw new AppError(
-            409,
-            'FRIEND_REQUEST_EXISTS',
-            'A pending friend request already exists for this user.'
-          );
-        }
+    if (insertError) {
+      if (insertError.code === '23505') {
         throw new AppError(
-          500,
-          'DATABASE_ERROR',
-          `Failed to send friend request: ${updateError.message}`
+          409,
+          'FRIEND_REQUEST_EXISTS',
+          'A pending friend request already exists for this user.'
         );
       }
-      savedRequestId = updatedReq.id;
-      savedCreatedAt = updatedReq.created_at;
-    } else {
-      const { data: newReq, error: insertError } = await client
-        .from('friend_requests')
-        .insert({
-          sender_id: currentUserId,
-          receiver_id: targetUserId,
-          status: 'pending',
-        })
-        .select()
-        .single();
-
-      if (insertError) {
-        if (insertError.code === '23505') {
-          throw new AppError(
-            409,
-            'FRIEND_REQUEST_EXISTS',
-            'A pending friend request already exists for this user.'
-          );
-        }
-        throw new AppError(
-          500,
-          'DATABASE_ERROR',
-          `Failed to send friend request: ${insertError.message}`
-        );
-      }
-      savedRequestId = newReq.id;
-      savedCreatedAt = newReq.created_at;
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to send friend request: ${insertError.message}`
+      );
     }
+
+    const savedRequestId = newReq.id;
+    const savedCreatedAt = newReq.created_at;
 
     // 9. Fetch caller profile to craft friendly notification (aligned with BE-11)
     const { data: callerProfile } = await client
@@ -738,17 +718,6 @@ export class FriendsService {
 
     if (targetProfile.notify_friend_requests) {
       const callerName = callerProfile?.full_name || callerProfile?.username || 'A CNU Free user';
-      // When reviving a prior declined/cancelled request with the same ID, ensure any lingering
-      // unread notification from the previous attempt does not suppress the fresh notification.
-      if (priorRequest) {
-        await NotificationService.syncFriendRequestNotificationStatus(client, {
-          recipientUserId: targetUserId,
-          senderUserId: currentUserId,
-          requestId: savedRequestId,
-          status: 'cancelled',
-          senderName: callerName,
-        });
-      }
       await NotificationService.createEventNotification(client, {
         recipientUserId: targetUserId,
         actorUserId: currentUserId,
@@ -1053,15 +1022,42 @@ export class FriendsService {
     }
 
     // 6. Establish canonical friendship in friendships table (user_id_1 < user_id_2)
+    // If establishing the friendship fails after marking the request accepted, revert
+    // the request back to 'pending' so the pair is not left in a broken half-accepted state.
+    const revertRequestToPending = async (): Promise<void> => {
+      try {
+        await client
+          .from('friend_requests')
+          .update({
+            status: 'pending',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', requestId)
+          .eq('receiver_id', currentUserId)
+          .eq('status', 'accepted');
+      } catch {
+        // Best-effort rollback; original database error will still be surfaced.
+      }
+    };
+
     const canonical = getCanonicalPair(request.sender_id, request.receiver_id);
     let establishedFriendship: FriendshipRow;
 
-    const { data: existingFriendship } = await client
+    const { data: existingFriendship, error: existingFriendshipError } = await client
       .from('friendships')
       .select('*')
       .eq('user_id_1', canonical.user1)
       .eq('user_id_2', canonical.user2)
       .maybeSingle();
+
+    if (existingFriendshipError) {
+      await revertRequestToPending();
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to check existing friendship record: ${existingFriendshipError.message}`
+      );
+    }
 
     if (existingFriendship) {
       establishedFriendship = existingFriendship;
@@ -1077,15 +1073,28 @@ export class FriendsService {
 
       if (friendshipInsertError) {
         if (friendshipInsertError.code === '23505') {
-          // Unique pair constraint uq_friendships_pair: fetch existing
-          const { data: fallbackFriendship } = await client
+          // Unique pair constraint uq_friendships_pair: fetch existing safely
+          const { data: fallbackFriendship, error: fallbackError } = await client
             .from('friendships')
             .select('*')
             .eq('user_id_1', canonical.user1)
             .eq('user_id_2', canonical.user2)
-            .single();
-          establishedFriendship = fallbackFriendship!;
+            .maybeSingle();
+
+          if (fallbackError || !fallbackFriendship) {
+            await revertRequestToPending();
+            throw new AppError(
+              500,
+              'DATABASE_ERROR',
+              `Failed to resolve existing friendship record: ${
+                fallbackError?.message || 'Friendship row not found after conflict.'
+              }`
+            );
+          }
+
+          establishedFriendship = fallbackFriendship;
         } else {
+          await revertRequestToPending();
           throw new AppError(
             500,
             'DATABASE_ERROR',
@@ -1325,14 +1334,123 @@ export class FriendsService {
   }
 
   /**
+   * Shared bidirectional cleanup for unfriending or blocking a user:
+   * - Deletes lingering friend requests between the pair
+   * - Removes the other user from caller's friend groups
+   * - Removes caller from the other user's friend groups (strictly scoped via adminClient)
+   * - Revokes direct schedule permissions in both directions (strictly scoped via adminClient)
+   */
+  private static async cleanupRelationshipArtifacts(
+    client: TypedSupabaseClient,
+    adminClient: TypedSupabaseClient,
+    currentUserId: string,
+    otherUserId: string
+  ): Promise<void> {
+    // 1. Clean up lingering friend requests between the pair
+    const { error: reqErr } = await client
+      .from('friend_requests')
+      .delete()
+      .or(
+        `and(sender_id.eq.${currentUserId},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${currentUserId})`
+      );
+
+    if (reqErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to clean up friend requests: ${reqErr.message}`
+      );
+    }
+
+    // 2. Remove other user from caller's friend groups
+    const { data: ownedGroups, error: ownedGroupsErr } = await client
+      .from('friend_groups')
+      .select('id')
+      .eq('owner_id', currentUserId);
+
+    if (ownedGroupsErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to query friend groups during cleanup: ${ownedGroupsErr.message}`
+      );
+    }
+
+    if (ownedGroups && ownedGroups.length > 0) {
+      const ownedGroupIds = ownedGroups.map((g) => g.id);
+      const { error: removeOtherErr } = await client
+        .from('friend_group_members')
+        .delete()
+        .in('group_id', ownedGroupIds)
+        .eq('member_id', otherUserId);
+
+      if (removeOtherErr) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to remove user from your friend groups: ${removeOtherErr.message}`
+        );
+      }
+    }
+
+    // 3. Remove caller from the other user's friend groups
+    const { data: otherOwnedGroups, error: otherGroupsErr } = await adminClient
+      .from('friend_groups')
+      .select('id')
+      .eq('owner_id', otherUserId);
+
+    if (otherGroupsErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to query counterpart friend groups during cleanup: ${otherGroupsErr.message}`
+      );
+    }
+
+    if (otherOwnedGroups && otherOwnedGroups.length > 0) {
+      const otherGroupIds = otherOwnedGroups.map((g) => g.id);
+      const { error: removeSelfErr } = await adminClient
+        .from('friend_group_members')
+        .delete()
+        .in('group_id', otherGroupIds)
+        .eq('member_id', currentUserId);
+
+      if (removeSelfErr) {
+        throw new AppError(
+          500,
+          'DATABASE_ERROR',
+          `Failed to remove yourself from counterpart friend groups: ${removeSelfErr.message}`
+        );
+      }
+    }
+
+    // 4. Revoke bidirectional direct schedule permissions
+    const { error: permErr } = await adminClient
+      .from('schedule_permissions')
+      .delete()
+      .or(
+        `and(owner_id.eq.${currentUserId},target_user_id.eq.${otherUserId}),and(owner_id.eq.${otherUserId},target_user_id.eq.${currentUserId})`
+      );
+
+    if (permErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to revoke schedule permissions during cleanup: ${permErr.message}`
+      );
+    }
+  }
+
+  /**
    * [BE-06] Remove Friend (Unfriend)
-   * Deletes canonical friendship, cleans up any associated friend requests,
-   * and removes target from caller-owned friend groups.
+   * Deletes canonical friendship, cleans up associated friend requests,
+   * removes memberships from both users' friend groups, and revokes schedule permissions.
    */
   static async removeFriend(
     client: TypedSupabaseClient,
     currentUserId: string,
-    friendId: string
+    friendId: string,
+    adminClient: TypedSupabaseClient = supabaseAdmin
   ): Promise<void> {
     if (friendId === currentUserId) {
       throw new AppError(400, 'INVALID_REQUEST', 'Cannot unfriend yourself.');
@@ -1364,39 +1482,25 @@ export class FriendsService {
       );
     }
 
-    // 2. Clean up any lingering friend requests between the pair so connection status resets
-    await client
-      .from('friend_requests')
-      .delete()
-      .or(
-        `and(sender_id.eq.${currentUserId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${currentUserId})`
-      );
-
-    // 3. Remove target from caller's friend groups
-    const { data: ownedGroups } = await client
-      .from('friend_groups')
-      .select('id')
-      .eq('owner_id', currentUserId);
-
-    if (ownedGroups && ownedGroups.length > 0) {
-      const groupIds = ownedGroups.map((g) => g.id);
-      await client
-        .from('friend_group_members')
-        .delete()
-        .in('group_id', groupIds)
-        .eq('member_id', friendId);
-    }
+    // 2. Clean up requests, bidirectional group memberships, and schedule permissions
+    await this.cleanupRelationshipArtifacts(
+      client,
+      adminClient,
+      currentUserId,
+      friendId
+    );
   }
 
   /**
    * [BE-06] Block User
    * Adds entry in blocked_users, severs friendship, cleans up friend requests,
-   * removes from friend groups, and revokes schedule permissions.
+   * removes memberships from both users' friend groups, and revokes schedule permissions.
    */
   static async blockUser(
     client: TypedSupabaseClient,
     currentUserId: string,
-    targetUserId: string
+    targetUserId: string,
+    adminClient: TypedSupabaseClient = supabaseAdmin
   ): Promise<BlockedUserResponse> {
     if (targetUserId === currentUserId) {
       throw new AppError(
@@ -1426,12 +1530,20 @@ export class FriendsService {
     }
 
     // 2. Check if already blocked or insert into blocked_users
-    const { data: existingBlock } = await client
+    const { data: existingBlock, error: existingBlockErr } = await client
       .from('blocked_users')
       .select('created_at')
       .eq('blocker_id', currentUserId)
       .eq('blocked_id', targetUserId)
       .maybeSingle();
+
+    if (existingBlockErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to check block status: ${existingBlockErr.message}`
+      );
+    }
 
     let blockedAt = existingBlock?.created_at || new Date().toISOString();
 
@@ -1460,42 +1572,27 @@ export class FriendsService {
 
     // 3. Sever existing friendship
     const canonical = getCanonicalPair(currentUserId, targetUserId);
-    await client
+    const { error: unfriendErr } = await client
       .from('friendships')
       .delete()
       .eq('user_id_1', canonical.user1)
       .eq('user_id_2', canonical.user2);
 
-    // 4. Remove all friend requests between the two users
-    await client
-      .from('friend_requests')
-      .delete()
-      .or(
-        `and(sender_id.eq.${currentUserId},receiver_id.eq.${targetUserId}),and(sender_id.eq.${targetUserId},receiver_id.eq.${currentUserId})`
+    if (unfriendErr) {
+      throw new AppError(
+        500,
+        'DATABASE_ERROR',
+        `Failed to sever friendship during block: ${unfriendErr.message}`
       );
-
-    // 5. Remove target user from caller's friend groups
-    const { data: ownedGroups } = await client
-      .from('friend_groups')
-      .select('id')
-      .eq('owner_id', currentUserId);
-
-    if (ownedGroups && ownedGroups.length > 0) {
-      const groupIds = ownedGroups.map((g) => g.id);
-      await client
-        .from('friend_group_members')
-        .delete()
-        .in('group_id', groupIds)
-        .eq('member_id', targetUserId);
     }
 
-    // 6. Remove target user schedule permissions
-    await client
-      .from('schedule_permissions')
-      .delete()
-      .or(
-        `and(owner_id.eq.${currentUserId},target_user_id.eq.${targetUserId}),and(owner_id.eq.${targetUserId},target_user_id.eq.${currentUserId})`
-      );
+    // 4. Clean up requests, bidirectional group memberships, and schedule permissions
+    await this.cleanupRelationshipArtifacts(
+      client,
+      adminClient,
+      currentUserId,
+      targetUserId
+    );
 
     const displayName =
       targetProfile.full_name ||
