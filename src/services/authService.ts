@@ -541,6 +541,57 @@ class AuthServiceImpl implements AuthService {
     }
   }
 
+  private inFlightRefresh: Promise<boolean> | null = null;
+
+  /**
+   * Refreshes an expired access token using the stored refresh token.
+   * Deduplicates concurrent refresh calls so parallel API requests share one refresh.
+   */
+  async refreshSession(): Promise<boolean> {
+    if (this.inFlightRefresh) {
+      return this.inFlightRefresh;
+    }
+
+    this.inFlightRefresh = (async () => {
+      const saved = currentSession || readPersistedSession();
+      if (!saved?.refreshToken) {
+        return false;
+      }
+
+      try {
+        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ refreshToken: saved.refreshToken }),
+        });
+
+        if (!refreshResponse.ok) {
+          return false;
+        }
+
+        const refreshBody = (await refreshResponse.json()) as BackendAuthResponse;
+        if (refreshBody.success && refreshBody.data?.session) {
+          this.applyAuthenticatedSession(
+            refreshBody.data.session,
+            refreshBody.data.profile,
+            refreshBody.data.user
+          );
+          return true;
+        }
+
+        return false;
+      } catch {
+        return false;
+      } finally {
+        this.inFlightRefresh = null;
+      }
+    })();
+
+    return this.inFlightRefresh;
+  }
+
   async signOut(): Promise<SignOutResult> {
     const token = currentSession?.accessToken;
 

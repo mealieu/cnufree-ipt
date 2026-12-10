@@ -140,13 +140,27 @@ async function requestJson<T>(
 ): Promise<T> {
   const method = options?.method || 'GET';
   const hasBody = options?.body !== undefined;
+  const serializedBody = hasBody ? JSON.stringify(options?.body) : undefined;
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  let response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers: buildAuthHeaders(hasBody),
-    body: hasBody ? JSON.stringify(options?.body) : undefined,
+    body: serializedBody,
     signal: options?.signal,
   });
+
+  // Automatically refresh an expired JWT once and retry the request
+  if (response.status === 401 && !options?.signal?.aborted) {
+    const refreshed = await authService.refreshSession();
+    if (refreshed && !options?.signal?.aborted) {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        method,
+        headers: buildAuthHeaders(hasBody),
+        body: serializedBody,
+        signal: options?.signal,
+      });
+    }
+  }
 
   let payload: any = null;
   try {

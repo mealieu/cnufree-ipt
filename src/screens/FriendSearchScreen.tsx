@@ -336,9 +336,6 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
             <Text style={styles.subHeaderSubtitle}>Search by name or username</Text>
           </View>
 
-          {/* Sub-Header Divider Line */}
-          <View style={styles.horizontalDivider} />
-
           {/* Status Tooltip Message if tapped */}
           {statusMessage && (
             <TouchableOpacity

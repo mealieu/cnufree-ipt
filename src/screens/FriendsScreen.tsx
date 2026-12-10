@@ -629,6 +629,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
             <Text style={styles.headerTitle}>Friends</Text>
             <Text style={styles.headerSubtitle}>Your people and groups</Text>
           </View>
+          <View style={styles.headerHairline} />
 
           {/* Non-crashing Error Banner with Retry */}
           {loadError && (
@@ -764,7 +765,12 @@ const styles = StyleSheet.create({
   },
   headerSection: {
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 14,
+  },
+  headerHairline: {
+    height: 1,
+    backgroundColor: 'rgba(92, 112, 87, 0.22)',
+    marginBottom: 22,
   },
   headerTitle: {
     fontFamily: FONTS.bold,

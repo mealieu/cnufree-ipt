@@ -54,7 +54,7 @@ export const styles = StyleSheet.create({
     borderRadius: 20,
     paddingVertical: 7,
     paddingHorizontal: 22,
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     marginBottom: 20,
   },
   sectionPillText: {
@@ -100,7 +100,7 @@ export const styles = StyleSheet.create({
   selectFriendsLabel: {
     fontFamily: FONTS.bold,
     fontSize: 14.5,
-    color: '#0F1711',
+    color: COLORS.darkGreen,
   },
   selectedCountText: {
     fontFamily: FONTS.medium,
@@ -115,11 +115,14 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 10,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(91, 105, 85, 0.12)',
   },
   friendRowSelected: {
-    backgroundColor: 'rgba(91, 105, 85, 0.05)',
+    backgroundColor: 'rgba(194, 216, 197, 0.45)',
+    borderBottomColor: 'rgba(92, 112, 87, 0.25)',
   },
   friendLeft: {
     flexDirection: 'row',

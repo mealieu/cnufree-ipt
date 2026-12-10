@@ -771,10 +771,13 @@ const styles = StyleSheet.create({
     paddingTop: 18,
   },
   pillChipRow: {
+    width: '100%',
     alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 20,
   },
   pillChipBadge: {
+    alignSelf: 'center',
     backgroundColor: COLORS.requestPillDarkBg,
     paddingVertical: 9,
     paddingHorizontal: 28,

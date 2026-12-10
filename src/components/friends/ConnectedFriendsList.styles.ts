@@ -54,7 +54,7 @@ export const styles = StyleSheet.create({
     borderRadius: 20,
     paddingVertical: 7,
     paddingHorizontal: 22,
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     marginBottom: 16,
   },
   sectionPillText: {
