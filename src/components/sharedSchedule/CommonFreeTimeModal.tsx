@@ -507,15 +507,21 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(15, 26, 18, 0.45)',
     justifyContent: 'flex-end',
+    alignItems: 'center',
   },
   sheetContainer: {
     backgroundColor: '#86A08A', // Sage green matching SS-04 Figma
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 16 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 16 : 0,
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+    width: '100%',
+    maxWidth: 480,
     maxHeight: '85%',
+    alignSelf: 'center',
   },
   handleBar: {
     width: 44,

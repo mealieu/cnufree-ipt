@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   Platform,
 } from 'react-native';
-import Svg, { Path, Circle, Rect, Line } from 'react-native-svg';
+import Svg, { Path, Circle, Rect, Line, Defs, Pattern } from 'react-native-svg';
 import { FONTS } from '../../constants/typography';
 import {
   DailyCalendarProps,
@@ -69,6 +69,25 @@ const GREEN_TILE_PALETTES: Record<
     time: '#415546',
   },
 };
+
+const HatchedLinesBackground: React.FC<{
+  patternId: string;
+  stroke: string;
+}> = ({ patternId, stroke }) => (
+  <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+    <Defs>
+      <Pattern
+        id={patternId}
+        width="16"
+        height="16"
+        patternUnits="userSpaceOnUse"
+      >
+        <Line x1="8" y1="0" x2="8" y2="16" stroke={stroke} strokeWidth="1.2" />
+      </Pattern>
+    </Defs>
+    <Rect width="100%" height="100%" fill={`url(#${patternId})`} />
+  </Svg>
+);
 
 export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
   date,
@@ -424,19 +443,10 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                         accessibilityRole="button"
                         accessibilityLabel={`No schedule shared for ${friend.name}. Tap to view.`}
                       >
-                        <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-                          {[...Array(24)].map((_, i) => (
-                            <Line
-                              key={i}
-                              x1={-20 + i * 16}
-                              y1="0"
-                              x2={i * 16}
-                              y2="580"
-                              stroke="#DDD5BD"
-                              strokeWidth="1.2"
-                            />
-                          ))}
-                        </Svg>
+                        <HatchedLinesBackground
+                          patternId={`missing-lines-${friend.id}`}
+                          stroke="#DDD5BD"
+                        />
                         <View style={styles.hatchedBadge}>
                           <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
                             <Circle cx="12" cy="12" r="10" stroke="#5C4A15" strokeWidth={2} />
@@ -458,19 +468,10 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                         accessibilityRole="button"
                         accessibilityLabel={`Schedule unavailable for ${friend.name}. Tap to retry.`}
                       >
-                        <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-                          {[...Array(24)].map((_, i) => (
-                            <Line
-                              key={i}
-                              x1={-20 + i * 16}
-                              y1="0"
-                              x2={i * 16}
-                              y2="580"
-                              stroke="#D4DDD6"
-                              strokeWidth="1.2"
-                            />
-                          ))}
-                        </Svg>
+                        <HatchedLinesBackground
+                          patternId={`unavailable-lines-${friend.id}`}
+                          stroke="#D4DDD6"
+                        />
                         <View style={styles.hatchedBadge}>
                           <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
                             <Circle cx="12" cy="12" r="10" stroke="#5C4A15" strokeWidth={2} />
