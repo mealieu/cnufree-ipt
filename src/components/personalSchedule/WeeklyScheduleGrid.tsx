@@ -14,19 +14,38 @@ export interface WeeklyScheduleGridProps {
   onSelectSlot: (day: WeeklyScheduleDay, slot: WeeklyScheduleSlot) => void;
 }
 
+const CHRONOLOGICAL_DAY_ORDER = [
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'sat',
+  'sun',
+] as const;
+
 export const WeeklyScheduleGrid: React.FC<WeeklyScheduleGridProps> = ({
   days,
   onSelectDay,
   onSelectSlot,
 }) => {
-  // Left column: Sunday, Tuesday, Thursday, Saturday
-  // Right column: Monday, Wednesday, Friday
-  const leftColumnDays = days.filter((d) =>
-    ['sun', 'tue', 'thu', 'sat'].includes(d.dayKey)
-  );
-  const rightColumnDays = days.filter((d) =>
-    ['mon', 'wed', 'fri'].includes(d.dayKey)
-  );
+  const orderedDays = [...days].sort((a, b) => {
+    const aIndex = CHRONOLOGICAL_DAY_ORDER.indexOf(
+      a.dayKey as (typeof CHRONOLOGICAL_DAY_ORDER)[number]
+    );
+    const bIndex = CHRONOLOGICAL_DAY_ORDER.indexOf(
+      b.dayKey as (typeof CHRONOLOGICAL_DAY_ORDER)[number]
+    );
+    return (aIndex === -1 ? 99 : aIndex) - (bIndex === -1 ? 99 : bIndex);
+  });
+
+  // Pair days chronologically left-to-right, top-to-bottom:
+  // Row 1: MONDAY | TUESDAY, Row 2: WEDNESDAY | THURSDAY,
+  // Row 3: FRIDAY | SATURDAY, Row 4: SUNDAY
+  const dayRows: Array<[WeeklyScheduleDay, WeeklyScheduleDay | null]> = [];
+  for (let i = 0; i < orderedDays.length; i += 2) {
+    dayRows.push([orderedDays[i], orderedDays[i + 1] ?? null]);
+  }
 
   const renderDayCard = (day: WeeklyScheduleDay) => {
     return (
@@ -70,28 +89,33 @@ export const WeeklyScheduleGrid: React.FC<WeeklyScheduleGridProps> = ({
 
   return (
     <View style={styles.gridContainer}>
-      {/* Left Column */}
-      <View style={styles.gridColumn}>
-        {leftColumnDays.map(renderDayCard)}
-      </View>
-
-      {/* Right Column */}
-      <View style={styles.gridColumn}>
-        {rightColumnDays.map(renderDayCard)}
-      </View>
+      {dayRows.map(([leftDay, rightDay]) => (
+        <View
+          key={`${leftDay.dayKey}-${rightDay?.dayKey ?? 'empty'}`}
+          style={styles.gridRow}
+        >
+          <View style={styles.gridColumn}>{renderDayCard(leftDay)}</View>
+          <View style={styles.gridColumn}>
+            {rightDay ? renderDayCard(rightDay) : null}
+          </View>
+        </View>
+      ))}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   gridContainer: {
-    flexDirection: 'row',
     gap: 12,
     marginBottom: 16,
   },
+  gridRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
   gridColumn: {
     flex: 1,
-    gap: 12,
   },
   dayCard: {
     backgroundColor: '#5C7057',
