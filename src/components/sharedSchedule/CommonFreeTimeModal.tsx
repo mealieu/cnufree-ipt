@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Platform,
+  Share,
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { FONTS } from '../../constants/typography';
@@ -166,24 +167,77 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
     return "All available friends have open time during this window. Viewing a free window doesn't create an event.";
   }, [friends]);
 
-  // Handle copy time action
-  const handleCopyTime = () => {
-    if (
-      Platform.OS === 'web' &&
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard?.writeText &&
-      window?.timeRange
-    ) {
-      navigator.clipboard.writeText(`${fullDateLabel} · ${window.timeRange}`).catch(() => {});
-    }
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current);
-    }
-    setCopied(true);
-    copyTimerRef.current = setTimeout(() => {
-      copyTimerRef.current = null;
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'shared' | 'error'>('idle');
+
+  // Handle copy time action (cross-platform: clipboard on web with fallback, Share on native)
+  const handleCopyTime = async () => {
+    const shareText = window?.timeRange
+      ? `${fullDateLabel} · ${window.timeRange}`
+      : '';
+    if (!shareText) return;
+
+    const resetLater = () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+        setCopyStatus('idle');
+      }, 2000);
+    };
+
+    if (Platform.OS === 'web') {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareText);
+          setCopied(true);
+          setCopyStatus('copied');
+          resetLater();
+          return;
+        }
+      } catch {
+        // Fallback to execCommand below
+      }
+      try {
+        if (typeof document !== 'undefined') {
+          const textarea = document.createElement('textarea');
+          textarea.value = shareText;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(textarea);
+          if (ok) {
+            setCopied(true);
+            setCopyStatus('copied');
+            resetLater();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to error
+      }
       setCopied(false);
-    }, 2000);
+      setCopyStatus('error');
+      resetLater();
+      return;
+    }
+
+    try {
+      const result = await Share.share({ message: shareText });
+      if (result.action !== Share.dismissedAction) {
+        setCopied(true);
+        setCopyStatus('shared');
+        resetLater();
+      }
+    } catch {
+      setCopied(false);
+      setCopyStatus('error');
+      resetLater();
+    }
   };
 
   if (!visible) return null;
@@ -395,7 +449,15 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
                       )}
                     </Svg>
                     <Text style={styles.copyButtonText}>
-                      {copied ? 'Copied!' : 'Copy time'}
+                      {copyStatus === 'copied'
+                        ? 'Copied!'
+                        : copyStatus === 'shared'
+                          ? 'Shared!'
+                          : copyStatus === 'error'
+                            ? 'Copy failed'
+                            : Platform.OS === 'web'
+                              ? 'Copy time'
+                              : 'Share time'}
                     </Text>
                   </TouchableOpacity>
 

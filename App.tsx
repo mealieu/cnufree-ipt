@@ -61,7 +61,7 @@ function parsePublicWebRoute(): PublicWebRoute | null {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
     DMSans_400Regular_Italic,
     DMSans_500Medium,
@@ -173,7 +173,7 @@ export default function App() {
     };
   }, []);
 
-  if (!fontsLoaded || isCheckingSession) {
+  if ((!fontsLoaded && !fontError) || isCheckingSession) {
     return (
       <View
         style={{

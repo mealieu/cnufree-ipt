@@ -388,23 +388,25 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
         <View style={styles.multiPersonContainer}>
           {/* Top Bar: Layout Switch back to Common Timeline + Active Day Heading */}
           <View style={styles.multiPersonHeaderRow}>
-            <View>
-              <Text style={styles.multiPersonDayTitle}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.multiPersonDayTitle} numberOfLines={1}>
                 {activeDayRow.day.fullLabel}
               </Text>
-              <Text style={styles.multiPersonDaySub}>
+              <Text style={styles.multiPersonDaySub} numberOfLines={2}>
                 {activeDayRow.windowLabel} · Tap any friend or block for details
               </Text>
             </View>
 
             <TouchableOpacity
-              style={styles.layoutSwitchChip}
+              style={[styles.layoutSwitchChip, { flexShrink: 0 }]}
               onPress={() => onLayoutModeChange('common-timeline')}
               activeOpacity={0.75}
               accessibilityRole="button"
               accessibilityLabel="Switch to Common-Availability Timeline"
             >
-              <Text style={styles.layoutSwitchChipText}>Timeline view</Text>
+              <Text style={styles.layoutSwitchChipText} numberOfLines={1}>
+                Timeline view
+              </Text>
             </TouchableOpacity>
           </View>
 

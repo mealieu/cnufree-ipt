@@ -29,7 +29,10 @@ import {
   fetchFriendScheduleData,
   isValidUuid,
 } from '../services/sharedScheduleService';
-import { fetchUnreadNotificationCount } from '../services/dashboardService';
+import {
+  fetchUnreadNotificationCount,
+  sendAvailabilityPing,
+} from '../services/dashboardService';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { TabId } from '../types/navigation';
 import { styles } from './FriendScheduleScreen.styles';
@@ -40,7 +43,7 @@ export interface FriendScheduleScreenProps {
   onBack?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   initialDate?: Date;
-  sourceScreen?: 'shared' | 'home' | 'friends';
+  sourceScreen?: 'shared' | 'home' | 'friends' | 'notifications';
 }
 
 const HOUR_HEIGHT = 58;
@@ -164,10 +167,17 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
   const [unreadNotificationCount, setUnreadNotificationCount] =
     useState<number>(0);
 
+  const [isRequestingSchedule, setIsRequestingSchedule] = useState(false);
+  const [requestScheduleError, setRequestScheduleError] = useState<string | null>(null);
+
   // Sync initial prop if parent switches selected friend
   useEffect(() => {
     setLiveFriend(normalizeFriendProp(friend, formatDateKey(selectedDate)));
     setFetchError(null);
+    setHasRequestedSchedule(false);
+    setIsRequestingSchedule(false);
+    setRequestScheduleError(null);
+    setLastCheckedTime('Just now');
   }, [friend, friendId]);
 
   const activeFriend = liveFriend;
@@ -337,9 +347,29 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
     loadFriendSchedule({ isRefresh: true });
   }, [loadFriendSchedule]);
 
-  const handleRequestSchedule = useCallback(() => {
-    setHasRequestedSchedule(true);
-  }, []);
+  const handleRequestSchedule = useCallback(async () => {
+    if (hasRequestedSchedule || isRequestingSchedule) return;
+    if (!isValidUuid(resolvedFriendId)) {
+      setRequestScheduleError('Unable to send a schedule request for this profile right now.');
+      return;
+    }
+
+    setIsRequestingSchedule(true);
+    setRequestScheduleError(null);
+    try {
+      await sendAvailabilityPing(
+        resolvedFriendId,
+        'asked you to share your schedule on CNUFree.'
+      );
+      setHasRequestedSchedule(true);
+    } catch (err: any) {
+      setRequestScheduleError(
+        err?.message || 'Could not send schedule request. Please try again.'
+      );
+    } finally {
+      setIsRequestingSchedule(false);
+    }
+  }, [hasRequestedSchedule, isRequestingSchedule, resolvedFriendId]);
 
   // Status Badge resolution
   const statusBadgeInfo = useMemo(() => {
@@ -430,6 +460,8 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
       ? 'Friends'
       : sourceScreen === 'home'
       ? 'Home'
+      : sourceScreen === 'notifications'
+      ? 'Notifications'
       : 'Shared Tracker';
 
   const activeTab = sourceScreen || 'shared';
@@ -677,10 +709,10 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                   onPress={onBack}
                   activeOpacity={0.75}
                   accessibilityRole="button"
-                  accessibilityLabel="Back to Shared Tracker"
+                  accessibilityLabel={`Back to ${backTitle}`}
                 >
                   <Text style={styles.stateSecondaryButtonText}>
-                    Back to Shared Tracker
+                    Back to {backTitle}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -743,11 +775,18 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                 </Text>
               </View>
 
-              {/* Feedback Banner if requested */}
+              {/* Feedback Banner if requested or failed */}
               {hasRequestedSchedule && (
                 <View style={styles.feedbackBanner}>
                   <Text style={styles.feedbackBannerText}>
                     ✓ Request sent to {friendName}! We'll notify you once they connect their schedule.
+                  </Text>
+                </View>
+              )}
+              {requestScheduleError && !hasRequestedSchedule && (
+                <View style={[styles.feedbackBanner, { backgroundColor: '#FDECEC', borderColor: '#C64848' }]}>
+                  <Text style={[styles.feedbackBannerText, { color: '#9E2424' }]}>
+                    {requestScheduleError}
                   </Text>
                 </View>
               )}
@@ -758,7 +797,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                   style={styles.statePrimaryButton}
                   onPress={handleRequestSchedule}
                   activeOpacity={0.8}
-                  disabled={hasRequestedSchedule}
+                  disabled={hasRequestedSchedule || isRequestingSchedule}
                   accessibilityRole="button"
                   accessibilityLabel={`Ask ${friendName} to share schedule`}
                 >
@@ -779,7 +818,11 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                     />
                   </Svg>
                   <Text style={styles.statePrimaryButtonText}>
-                    {hasRequestedSchedule ? 'Schedule requested' : 'Ask to share schedule'}
+                    {isRequestingSchedule
+                      ? 'Sending request...'
+                      : hasRequestedSchedule
+                        ? 'Schedule requested'
+                        : 'Ask to share schedule'}
                   </Text>
                 </TouchableOpacity>
 
@@ -788,10 +831,10 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                   onPress={onBack}
                   activeOpacity={0.75}
                   accessibilityRole="button"
-                  accessibilityLabel="Back to Shared Tracker"
+                  accessibilityLabel={`Back to ${backTitle}`}
                 >
                   <Text style={styles.stateSecondaryButtonText}>
-                    Back to Shared Tracker
+                    Back to {backTitle}
                   </Text>
                 </TouchableOpacity>
               </View>

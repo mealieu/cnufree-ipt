@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
+  ScrollView,
   Platform,
 } from 'react-native';
 import Svg, { Path, Circle, Rect, Line, Defs, Pattern } from 'react-native-svg';
@@ -161,100 +162,13 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
     }, 0);
   }, [friends, dateKey]);
 
+  const needsHorizontalScroll = friends.length > 3;
+  const scrollableContentMinWidth = needsHorizontalScroll
+    ? friends.length * 108
+    : undefined;
+
   return (
     <View style={styles.calendarContainer}>
-      {/* ================= 1. FRIENDS HEADER ROW ================= */}
-      <View style={styles.headerRow}>
-        {/* Left spacer matching time axis width */}
-        <View style={styles.timeAxisSpacer} />
-
-        {/* Friend Column Headers */}
-        <View style={styles.friendHeadersContainer}>
-          {friends.map((friend) => (
-            <TouchableOpacity
-              key={friend.id}
-              style={styles.friendHeaderCol}
-              onPress={() => onFriendPress?.(friend)}
-              activeOpacity={onFriendPress ? 0.7 : 1}
-              accessibilityLabel={`View schedule for ${friend.name}`}
-            >
-              {/* Initials Avatar */}
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarText}>{friend.initials}</Text>
-              </View>
-
-              {/* Friend Name + Privacy Lock if restricted */}
-              <View style={styles.nameRow}>
-                <Text style={styles.friendNameText} numberOfLines={1}>
-                  {friend.nickname || friend.name}
-                </Text>
-                {(friend.isPrivate || friend.scheduleState === 'privacy-restricted') && (
-                  <Svg
-                    width={11}
-                    height={11}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    style={styles.lockIcon}
-                  >
-                    <Rect
-                      x="3"
-                      y="11"
-                      width="18"
-                      height="11"
-                      rx="2"
-                      ry="2"
-                      stroke="#485B4C"
-                      strokeWidth="2.4"
-                    />
-                    <Path
-                      d="M7 11V7a5 5 0 0 1 10 0v4"
-                      stroke="#485B4C"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                )}
-                {(friend.hasMissingSchedule || friend.scheduleState === 'missing') && (
-                  <Svg
-                    width={11}
-                    height={11}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    style={styles.lockIcon}
-                  >
-                    <Circle cx="12" cy="12" r="10" stroke="#7E6822" strokeWidth={2} />
-                    <Path
-                      d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"
-                      stroke="#7E6822"
-                      strokeWidth={2}
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                )}
-                {(friend.isUnavailable || friend.scheduleState === 'unavailable') && (
-                  <Svg
-                    width={11}
-                    height={11}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    style={styles.lockIcon}
-                  >
-                    <Circle cx="12" cy="12" r="10" stroke="#7E6822" strokeWidth={2} />
-                    <Path
-                      d="M12 16v-4M12 8h.01"
-                      stroke="#7E6822"
-                      strokeWidth={2.2}
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                )}
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </View>
-
-      {/* ================= 2. EMPTY STATE (IF NO FRIENDS OR NO CLASSES) ================= */}
       {friends.length === 0 ? (
         <View style={styles.emptyStateContainer}>
           <View style={styles.emptyIconCircle}>
@@ -305,28 +219,126 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
       ) : (
         /* ================= 3. TIMELINE & CALENDAR GRID ================= */
         <View style={styles.timelineGridWrapper}>
-          {/* Left Column: Vertical Time Axis (8 AM - 6 PM) */}
+          {/* Left Column: Spacer for Friend Headers + Vertical Time Axis (8 AM - 6 PM) */}
           <View style={styles.timeAxisColumn}>
-            {TIMELINE_HOURS.map((item, index) => (
-              <View
-                key={item.hour}
-                style={[
-                  styles.timeAxisItem,
-                  { top: index * HOUR_HEIGHT - 7 },
-                ]}
-              >
-                <Text style={styles.timeAxisLabel}>{item.label}</Text>
-              </View>
-            ))}
+            <View style={{ height: 60 }} />
+            <View style={{ position: 'relative', height: TOTAL_HOURS * HOUR_HEIGHT }}>
+              {TIMELINE_HOURS.map((item, index) => (
+                <View
+                  key={item.hour}
+                  style={[
+                    styles.timeAxisItem,
+                    { top: index * HOUR_HEIGHT - 7 },
+                  ]}
+                >
+                  <Text style={styles.timeAxisLabel}>{item.label}</Text>
+                </View>
+              ))}
+            </View>
           </View>
 
-          {/* Right Area: Grid Lines, Friend Columns, Free Bands, and Blocks */}
-          <View
-            style={[
-              styles.gridContentArea,
-              { height: TOTAL_HOURS * HOUR_HEIGHT },
-            ]}
+          {/* Right Area: Scrollable Friend Headers + Grid Lines, Friend Columns, Free Bands, and Blocks */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={needsHorizontalScroll}
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              flexGrow: 1,
+              minWidth: scrollableContentMinWidth,
+            }}
           >
+            <View style={{ flex: 1 }}>
+              {/* Friend Column Headers */}
+              <View style={[styles.friendHeadersContainer, { height: 60 }]}>
+                {friends.map((friend) => (
+                  <TouchableOpacity
+                    key={friend.id}
+                    style={[
+                      styles.friendHeaderCol,
+                      needsHorizontalScroll ? { minWidth: 108 } : null,
+                    ]}
+                    onPress={() => onFriendPress?.(friend)}
+                    activeOpacity={onFriendPress ? 0.7 : 1}
+                    accessibilityLabel={`View schedule for ${friend.name}`}
+                  >
+                    <View style={styles.avatarCircle}>
+                      <Text style={styles.avatarText}>{friend.initials}</Text>
+                    </View>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.friendNameText} numberOfLines={1}>
+                        {friend.nickname || friend.name}
+                      </Text>
+                      {(friend.isPrivate || friend.scheduleState === 'privacy-restricted') && (
+                        <Svg
+                          width={11}
+                          height={11}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          style={styles.lockIcon}
+                        >
+                          <Rect
+                            x="3"
+                            y="11"
+                            width="18"
+                            height="11"
+                            rx="2"
+                            ry="2"
+                            stroke="#485B4C"
+                            strokeWidth="2.4"
+                          />
+                          <Path
+                            d="M7 11V7a5 5 0 0 1 10 0v4"
+                            stroke="#485B4C"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                          />
+                        </Svg>
+                      )}
+                      {(friend.hasMissingSchedule || friend.scheduleState === 'missing') && (
+                        <Svg
+                          width={11}
+                          height={11}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          style={styles.lockIcon}
+                        >
+                          <Circle cx="12" cy="12" r="10" stroke="#7E6822" strokeWidth={2} />
+                          <Path
+                            d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"
+                            stroke="#7E6822"
+                            strokeWidth={2}
+                            strokeLinecap="round"
+                          />
+                        </Svg>
+                      )}
+                      {(friend.isUnavailable || friend.scheduleState === 'unavailable') && (
+                        <Svg
+                          width={11}
+                          height={11}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          style={styles.lockIcon}
+                        >
+                          <Circle cx="12" cy="12" r="10" stroke="#7E6822" strokeWidth={2} />
+                          <Path
+                            d="M12 16v-4M12 8h.01"
+                            stroke="#7E6822"
+                            strokeWidth={2.2}
+                            strokeLinecap="round"
+                          />
+                        </Svg>
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <View
+                style={[
+                  styles.gridContentArea,
+                  { height: TOTAL_HOURS * HOUR_HEIGHT },
+                ]}
+              >
             {/* Horizontal Hour Grid Lines */}
             {TIMELINE_HOURS.map((item, index) => (
               <View
@@ -630,7 +642,9 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                 <View style={styles.currentTimeLine} />
               </View>
             )}
-          </View>
+              </View>
+            </View>
+          </ScrollView>
         </View>
       )}
     </View>

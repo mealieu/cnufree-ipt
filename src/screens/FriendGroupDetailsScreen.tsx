@@ -337,7 +337,14 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       {/* --- MODALS --- */}
 
       {/* 1. REMOVE MEMBER MODAL */}
-      <Modal visible={!!memberToRemove} transparent animationType="fade">
+      <Modal
+        visible={!!memberToRemove}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSubmitting) setMemberToRemove(null);
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>
@@ -370,7 +377,17 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       </Modal>
 
       {/* 2. RENAME GROUP MODAL */}
-      <Modal visible={isRenameModalVisible} transparent animationType="fade">
+      <Modal
+        visible={isRenameModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSubmitting) {
+            setRenameError(null);
+            setRenameModalVisible(false);
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Rename Group</Text>
@@ -418,7 +435,14 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       </Modal>
 
       {/* 4. DELETE GROUP CONFIRMATION MODAL */}
-      <Modal visible={isDeleteModalVisible} transparent animationType="fade">
+      <Modal
+        visible={isDeleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSubmitting) setDeleteModalVisible(false);
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Delete {groupName}?</Text>
@@ -449,7 +473,14 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
       </Modal>
 
       {/* 3. ADD MEMBERS MODAL */}
-      <Modal visible={isAddModalVisible} transparent animationType="fade">
+      <Modal
+        visible={isAddModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSubmitting) setAddModalVisible(false);
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Add Members</Text>
@@ -511,10 +542,18 @@ const styles = StyleSheet.create({
   groupInfoContainer: { alignItems: 'center', paddingVertical: 16 },
   groupName: { fontFamily: FONTS.bold, fontSize: 16, color: COLORS.textDark },
   memberCount: { fontFamily: FONTS.regular, fontSize: 12.5, color: COLORS.textMuted, marginTop: 4 },
-  actionButtonsContainer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 20, gap: 12 },
-  renameButton: { backgroundColor: COLORS.mutedGreen, paddingVertical: 11, paddingHorizontal: 16, borderRadius: 8 },
+  actionButtonsContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  renameButton: { backgroundColor: COLORS.mutedGreen, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8 },
   renameButtonText: { fontFamily: FONTS.bold, fontSize: 12, color: COLORS.white },
-  addMembersButton: { backgroundColor: COLORS.friendsMintBtnBg, paddingVertical: 11, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: COLORS.mutedGreen },
+  addMembersButton: { backgroundColor: COLORS.friendsMintBtnBg, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: COLORS.mutedGreen },
   addMembersButtonText: { fontFamily: FONTS.bold, fontSize: 12, color: COLORS.textDark },
   membersSectionHeader: { flexDirection: 'row', alignItems: 'center', width: '100%', paddingHorizontal: 24, marginBottom: 16 },
   membersLabel: { fontFamily: FONTS.bold, fontSize: 13, color: COLORS.mutedGreen },

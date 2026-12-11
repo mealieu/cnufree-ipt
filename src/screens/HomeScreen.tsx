@@ -452,6 +452,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
           {/* 6. Best Window Today Recommendation Card */}
           <BestWindowCard
             bestWindow={bestWindow}
+            isLoading={isInitialLoading}
             onPressSuggested={() => setIsBestWindowModalVisible(true)}
           />
 
@@ -480,6 +481,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
               freeFriends={freeFriends}
               busyFriends={busyFriends}
               unknownFriends={unknownFriends}
+              isLoading={isInitialLoading}
               onSelectFriend={(friend) => {
                 if (
                   isFriendScheduleRestricted(friend) ||

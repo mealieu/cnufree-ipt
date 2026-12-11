@@ -26,7 +26,7 @@ import {
   PickedImageFile,
   scheduleService,
 } from '../services/scheduleService';
-import { getStoredProfile } from '../mock/profileData';
+import { getStoredProfile, subscribeToProfile } from '../mock/profileData';
 
 export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = ({
   onClose,
@@ -34,7 +34,11 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
   onBackToHome,
   onImportSuccess,
 }) => {
-  const userProfile = getStoredProfile();
+  const [userProfile, setUserProfile] = useState(() => getStoredProfile());
+
+  useEffect(() => {
+    return subscribeToProfile(setUserProfile);
+  }, []);
 
   // Step state: 'upload' | 'processing' | 'review' | 'success' | 'error' (PS-08)
   const [currentStep, setCurrentStep] = useState<OcrImportStep>('upload');
@@ -170,8 +174,12 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
             {userProfile.fullName || userProfile.username || 'My Profile'}
           </Text>
 
-          {/* 4 Quick Action Buttons */}
-          <View style={styles.quickActionsRow}>
+          {/* 4 Decorative Quick Action Indicators (background context only) */}
+          <View
+            style={[styles.quickActionsRow, { opacity: 0.45 }]}
+            pointerEvents="none"
+            accessible={false}
+          >
             {/* 1. Edit Profile */}
             <View style={styles.quickActionItem}>
               <View style={styles.quickActionCircle}>
@@ -251,12 +259,43 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
 
                 {/* Step 3: Review Extracted Schedule Entries (PS-07) */}
                 {currentStep === 'review' && (
-                  <OcrReviewTable
-                    entries={extractedEntries}
-                    onUpdateEntries={setExtractedEntries}
-                    onConfirmAndSave={handleConfirmAndSavePress}
-                    onDiscardImport={handleDiscardImportPress}
-                  />
+                  <>
+                    {errorMessage && (
+                      <View
+                        style={{
+                          backgroundColor: '#FDECEC',
+                          borderColor: '#C64848',
+                          borderWidth: 1,
+                          borderRadius: 10,
+                          paddingVertical: 10,
+                          paddingHorizontal: 12,
+                          marginBottom: 12,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: '#9E2424',
+                            fontSize: 13,
+                            fontWeight: '600',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {errorMessage}
+                        </Text>
+                      </View>
+                    )}
+                    <OcrReviewTable
+                      entries={extractedEntries}
+                      onUpdateEntries={(nextEntries) => {
+                        setExtractedEntries(nextEntries);
+                        if (nextEntries.length > 0 && errorMessage) {
+                          setErrorMessage(null);
+                        }
+                      }}
+                      onConfirmAndSave={handleConfirmAndSavePress}
+                      onDiscardImport={handleDiscardImportPress}
+                    />
+                  </>
                 )}
 
                 {/* Step 4: Success State (PS-08) */}

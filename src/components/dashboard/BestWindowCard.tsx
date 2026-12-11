@@ -13,12 +13,26 @@ import { normalizeEmbeddedTimes } from '../../utils/dashboardTime';
 interface BestWindowCardProps {
   bestWindow: BestWindow | null;
   onPressSuggested?: () => void;
+  isLoading?: boolean;
 }
 
 export const BestWindowCard: React.FC<BestWindowCardProps> = ({
   bestWindow,
   onPressSuggested,
+  isLoading = false,
 }) => {
+  if (isLoading) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.eyebrow}>BEST WINDOW TODAY</Text>
+        <Text style={styles.emptyTitle}>Finding Best Window…</Text>
+        <Text style={styles.emptyDescription}>
+          Checking overlapping free hours across your schedule and connected friends.
+        </Text>
+      </View>
+    );
+  }
+
   if (!bestWindow) {
     return (
       <View style={styles.card}>

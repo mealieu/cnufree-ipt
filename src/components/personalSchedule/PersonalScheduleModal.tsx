@@ -161,11 +161,12 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
     };
   }, []);
 
-  // Day Navigation (< and > buttons)
+  // Day Navigation (< and > buttons — cross-week aware)
   const handlePrevDay = useCallback(() => {
     if (currentDayIndex > 0) {
       setSelectedDayKey(scheduleDays[currentDayIndex - 1].dayKey);
     } else {
+      setWeekOffset((prev) => prev - 1);
       setSelectedDayKey(scheduleDays[scheduleDays.length - 1].dayKey);
     }
   }, [currentDayIndex, scheduleDays]);
@@ -174,6 +175,7 @@ export const PersonalScheduleModal: React.FC<PersonalScheduleModalProps> = ({
     if (currentDayIndex < scheduleDays.length - 1) {
       setSelectedDayKey(scheduleDays[currentDayIndex + 1].dayKey);
     } else {
+      setWeekOffset((prev) => prev + 1);
       setSelectedDayKey(scheduleDays[0].dayKey);
     }
   }, [currentDayIndex, scheduleDays]);

@@ -89,40 +89,47 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
     }
   }, [sentRequests, sentCount]);
 
+  const hasSentRequestsProp = sentRequests !== undefined;
+
   // Fetch initial sent requests map & count if parent did not pass sentRequests
   useEffect(() => {
-    isMountedRef.current = true;
+    if (hasSentRequestsProp) return;
     const countController = new AbortController();
 
-    if (!sentRequests) {
-      friendsService
-        .listFriendRequests('sent', 'pending', countController.signal)
-        .then((sent) => {
-          if (isMountedRef.current && !countController.signal.aborted) {
-            const nextMap = new Map<string, string>();
-            for (const req of sent) {
-              if (req.receiverId) {
-                nextMap.set(req.receiverId, req.id);
-              }
+    friendsService
+      .listFriendRequests('sent', 'pending', countController.signal)
+      .then((sent) => {
+        if (isMountedRef.current && !countController.signal.aborted) {
+          const nextMap = new Map<string, string>();
+          for (const req of sent) {
+            if (req.receiverId) {
+              nextMap.set(req.receiverId, req.id);
             }
-            sentRequestIdByUserIdRef.current = nextMap;
-            setSentRequestsCount(sent.length);
           }
-        })
-        .catch(() => {
-          // Non-critical count fetch failure
-        });
-    }
+          sentRequestIdByUserIdRef.current = nextMap;
+          setSentRequestsCount(sent.length);
+        }
+      })
+      .catch(() => {
+        // Non-critical count fetch failure
+      });
 
     return () => {
-      isMountedRef.current = false;
       countController.abort();
+    };
+  }, [hasSentRequestsProp]);
+
+  // Cleanup active search requests and debounce timers strictly on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
       searchAbortRef.current?.abort();
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [sentRequests]);
+  }, []);
 
   const executeSearch = useCallback(async (queryText: string) => {
     searchAbortRef.current?.abort();

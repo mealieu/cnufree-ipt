@@ -217,8 +217,10 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   }, [notifications, screenStatus]);
 
   useEffect(() => {
-    onUnreadCountChange?.(unreadCount);
-  }, [unreadCount, onUnreadCountChange]);
+    if (screenStatus === 'loaded' || screenStatus === 'empty') {
+      onUnreadCountChange?.(unreadCount);
+    }
+  }, [unreadCount, screenStatus, onUnreadCountChange]);
 
   // Filtered notifications according to 'all' vs 'unread'
   const filteredNotifications = useMemo(() => {
@@ -408,21 +410,13 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         return;
       }
 
-      // 3. Private / No-access schedule update -> validate permission & navigate to restricted schedule view
+      // 3. Private / No-access schedule update -> show inline validation banner in place
       if (item.category === 'no_access') {
         const errors = validateUserInteractionInput({
           actionType: 'schedule_access',
           notification: item,
         });
         setValidationErrors(errors);
-
-        if (friendTarget) {
-          if (onOpenFriendSchedule) {
-            onOpenFriendSchedule(friendTarget);
-            return;
-          }
-          setViewingFriendSchedule(friendTarget);
-        }
         return;
       }
 
@@ -474,7 +468,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           setViewingFriendSchedule(null);
           onNavigateTab?.(tab);
         }}
-        sourceScreen="friends"
+        sourceScreen="notifications"
       />
     );
   }
@@ -483,6 +477,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   if (isViewingFriendRequests) {
     return (
       <ReceivedFriendRequestsScreen
+        notificationBadgeCount={unreadCount}
         onBack={() => {
           setIsViewingFriendRequests(false);
           void loadNotifications({ silent: true });
@@ -569,6 +564,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   if (isViewingFindFriends) {
     return (
       <FriendSearchScreen
+        notificationBadgeCount={unreadCount}
         onBack={() => setIsViewingFindFriends(false)}
         onNavigateTab={(tab) => {
           setIsViewingFindFriends(false);

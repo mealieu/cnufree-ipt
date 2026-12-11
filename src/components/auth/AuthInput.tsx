@@ -96,10 +96,10 @@ const styles = StyleSheet.create({
     color: '#000000',
   },
   inputPlaceholder: {
-    fontStyle: 'italic',
+    fontFamily: 'DMSans_400Regular_Italic',
   },
   inputFilled: {
-    fontStyle: 'normal',
+    fontFamily: 'DMSans_400Regular',
   },
   inputWithToggle: {
     paddingRight: 8,

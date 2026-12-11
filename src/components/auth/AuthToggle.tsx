@@ -14,14 +14,28 @@ export const AuthToggle: React.FC<AuthToggleProps> = ({ isLogin, onToggle }) => 
         onPress={() => onToggle(true)}
         activeOpacity={0.8}
       >
-        <Text style={[styles.text, isLogin && styles.activeText]}>Login</Text>
+        <Text
+          style={[styles.text, isLogin && styles.activeText]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
+        >
+          Login
+        </Text>
       </TouchableOpacity>
       <TouchableOpacity
         style={[styles.button, !isLogin && styles.activeButton]}
         onPress={() => onToggle(false)}
         activeOpacity={0.8}
       >
-        <Text style={[styles.text, !isLogin && styles.activeText]}>Create Account</Text>
+        <Text
+          style={[styles.text, !isLogin && styles.activeText]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
+        >
+          Create Account
+        </Text>
       </TouchableOpacity>
     </View>
   );
@@ -44,6 +58,7 @@ const styles = StyleSheet.create({
   button: {
     flex: 1,
     paddingVertical: 14,
+    paddingHorizontal: 8,
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
@@ -53,8 +68,9 @@ const styles = StyleSheet.create({
   },
   text: {
     fontFamily: 'DMSans_500Medium',
-    fontSize: 16,
+    fontSize: 15,
     color: '#FFFFFF',
+    textAlign: 'center',
   },
   activeText: {
     fontFamily: 'DMSans_700Bold',

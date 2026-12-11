@@ -149,18 +149,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   groupNameText: {
     fontFamily: FONTS.bold,
     fontSize: 16,
     color: '#152419',
     letterSpacing: -0.2,
-    maxWidth: 170,
+    flexShrink: 1,
   },
   rightContent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   avatarStack: {
     flexDirection: 'row',

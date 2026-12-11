@@ -9,6 +9,7 @@ import {
   ScrollView,
   Animated,
   TouchableOpacity,
+  useWindowDimensions,
 } from 'react-native';
 import { COLORS } from '../constants/colors';
 import { FONTS } from '../constants/typography';
@@ -76,6 +77,8 @@ function getSlotConfig(cardIndex: number, activeIndex: number): SlotConfig {
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGetStarted }) => {
+  const { width: viewportWidth } = useWindowDimensions();
+  const stackScale = Math.min(1, Math.max(0.76, (viewportWidth - 36) / 352));
   const [activeIndex, setActiveIndex] = useState(INITIAL_ACTIVE_INDEX);
   const prevIndexRef = useRef(INITIAL_ACTIVE_INDEX);
 
@@ -173,7 +176,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGetStarted }) =>
 
           {/* Interactive Overlapping Cards Stack */}
           <View style={styles.stackSection}>
-            <View style={styles.cardsContainer}>
+            <View
+              style={[
+                styles.cardsContainer,
+                stackScale < 1 ? { transform: [{ scale: stackScale }] } : null,
+              ]}
+            >
               {FEATURE_CARDS.map((card, idx) => {
                 const { slot } = getSlotConfig(idx, activeIndex);
                 const isCenter = slot === 'center';
@@ -309,6 +317,8 @@ const styles = StyleSheet.create({
   stackSection: {
     alignItems: 'center',
     marginVertical: 16,
+    overflow: 'hidden',
+    width: '100%',
   },
   cardsContainer: {
     height: 268,

@@ -463,7 +463,11 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
               accessibilityLabel="Propose best window to friends"
             >
               <Text style={modalStyles.primaryActionButtonText}>
-                {proposalStatus === 'idle' ? 'Propose to Friends' : 'Copy Proposal Again'}
+                {proposalStatus === 'idle'
+                  ? 'Propose to Friends'
+                  : proposalStatus === 'shared'
+                    ? 'Share Proposal Again'
+                    : 'Copy Proposal Again'}
               </Text>
             </TouchableOpacity>
           </View>

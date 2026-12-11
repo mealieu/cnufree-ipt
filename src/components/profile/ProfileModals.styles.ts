@@ -791,13 +791,15 @@ export const styles = StyleSheet.create({
   },
   specificHoursDayRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
     marginTop: 4,
   },
   specificHoursDayChip: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -820,18 +822,20 @@ export const styles = StyleSheet.create({
   },
   shareButtonGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 16,
+    gap: 10,
     marginTop: 6,
     marginBottom: 12,
   },
   shareCancelBtn: {
+    flex: 1,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     paddingVertical: 12,
-    paddingHorizontal: 32,
-    minWidth: 120,
+    paddingHorizontal: 14,
+    minWidth: 108,
     alignItems: 'center',
     ...Platform.select({
       ios: {
@@ -854,11 +858,12 @@ export const styles = StyleSheet.create({
     color: '#151F17',
   },
   shareSaveBtn: {
+    flex: 1,
     backgroundColor: '#526653',
     borderRadius: 12,
     paddingVertical: 12,
-    paddingHorizontal: 36,
-    minWidth: 120,
+    paddingHorizontal: 14,
+    minWidth: 108,
     alignItems: 'center',
     ...Platform.select({
       ios: {
@@ -894,13 +899,15 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   notificationBadge: {
+    flex: 1,
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
     paddingVertical: 9,
-    paddingHorizontal: 16,
-    minWidth: 175,
+    paddingHorizontal: 12,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -918,10 +925,11 @@ export const styles = StyleSheet.create({
   },
   notificationBadgeText: {
     fontFamily: FONTS.bold,
-    fontSize: 15.5,
+    fontSize: 14,
     color: '#151F17',
   },
   notificationSwitchPill: {
+    flexShrink: 0,
     width: 50,
     height: 28,
     borderRadius: 14,

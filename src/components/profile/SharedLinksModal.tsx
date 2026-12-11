@@ -310,12 +310,19 @@ export const SharedLinksModal: React.FC<SharedLinksModalProps> = ({
     }
 
     setGeneratedScheduleUrl(result.shareUrl);
-    await copyTextToClipboard(result.shareUrl);
-    triggerCopiedIndicator('schedule');
-    setStatusMessage({
-      type: 'success',
-      text: 'Shareable schedule link created and copied to clipboard!',
-    });
+    const copied = await copyTextToClipboard(result.shareUrl);
+    if (copied) {
+      triggerCopiedIndicator('schedule');
+      setStatusMessage({
+        type: 'success',
+        text: 'Shareable schedule link created and copied to clipboard!',
+      });
+    } else {
+      setStatusMessage({
+        type: 'success',
+        text: 'Shareable schedule link created! Copy the link above to share it.',
+      });
+    }
 
     if (result.link) {
       setExistingLinks((prev) => [result.link!, ...prev]);

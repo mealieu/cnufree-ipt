@@ -19,6 +19,7 @@ export interface FriendAvailabilitySectionProps {
   showAllFree?: boolean;
   showAllBusy?: boolean;
   showAllUnknown?: boolean;
+  isLoading?: boolean;
 }
 
 export const FriendAvailabilitySection: React.FC<FriendAvailabilitySectionProps> = ({
@@ -32,7 +33,17 @@ export const FriendAvailabilitySection: React.FC<FriendAvailabilitySectionProps>
   showAllFree = false,
   showAllBusy = false,
   showAllUnknown = false,
+  isLoading = false,
 }) => {
+  if (isLoading) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyText}>Loading friends’ availability…</Text>
+        </View>
+      </View>
+    );
+  }
   const displayedFree = showAllFree ? freeFriends : freeFriends.slice(0, 2);
   const displayedBusy = showAllBusy ? busyFriends : busyFriends.slice(0, 2);
   const displayedUnknown = showAllUnknown ? unknownFriends : unknownFriends.slice(0, 2);

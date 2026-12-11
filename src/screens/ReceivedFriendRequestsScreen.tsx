@@ -72,6 +72,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   notificationBadgeCount = 0,
   onAcceptRequest,
   onDeclineRequest,
+  onUndoRequest,
   onCancelSentRequest,
   onSwitchToSent,
   onViewFriendSchedule,
@@ -83,6 +84,9 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   );
   const [sentRequestsList, setSentRequestsList] = useState<FriendRequestItem[]>(
     sentRequests ?? []
+  );
+  const [hasLoadedSentList, setHasLoadedSentList] = useState<boolean>(
+    sentRequests !== undefined
   );
   const [isLoading, setIsLoading] = useState<boolean>(requests === undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -138,6 +142,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   useEffect(() => {
     if (sentRequests !== undefined) {
       setSentRequestsList(sentRequests);
+      setHasLoadedSentList(true);
     }
   }, [sentRequests]);
 
@@ -165,6 +170,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
 
       setRequestsList(received);
       setSentRequestsList(sent);
+      setHasLoadedSentList(true);
     } catch (err: any) {
       if (err?.name === 'AbortError' || !isMountedRef.current) {
         return;
@@ -200,7 +206,9 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   const effectiveSentCount =
     sentRequests !== undefined
       ? sentRequests.length
-      : sentRequestsList.length || sentCount || 0;
+      : hasLoadedSentList
+        ? sentRequestsList.length
+        : sentCount ?? 0;
 
   // Pull-to-refresh handler
   const handleRefresh = useCallback(async () => {
@@ -622,6 +630,11 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
                     request={request}
                     onAccept={handlePromptAccept}
                     onDecline={handlePromptDecline}
+                    onUndo={
+                      onUndoRequest
+                        ? (req) => onUndoRequest(req.id)
+                        : undefined
+                    }
                     onViewDetails={(req) => setSelectedRequester(req)}
                   />
                 ))

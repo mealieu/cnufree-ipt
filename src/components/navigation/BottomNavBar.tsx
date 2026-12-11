@@ -100,6 +100,8 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
                     isActive ? styles.activeLabel : styles.inactiveLabel,
                   ]}
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
                 >
                   {tab.label}
                 </Text>
@@ -136,7 +138,7 @@ const styles = StyleSheet.create({
     height: 62,
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 8,
+    paddingHorizontal: 4,
     maxWidth: 480,
     width: '100%',
     alignSelf: 'center',
@@ -146,7 +148,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 6,
-    paddingHorizontal: 2,
+    paddingHorizontal: 1,
     borderRadius: 8,
   },
   activeTabButton: {
@@ -185,9 +187,9 @@ const styles = StyleSheet.create({
     lineHeight: 11,
   },
   tabLabel: {
-    fontSize: 11.5,
+    fontSize: 10.5,
     textAlign: 'center',
-    letterSpacing: 0.1,
+    letterSpacing: 0,
   },
   activeLabel: {
     fontFamily: FONTS.bold,

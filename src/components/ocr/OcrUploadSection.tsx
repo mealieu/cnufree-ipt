@@ -37,7 +37,9 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
 }) => {
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const validateSelectedFile = (file: File): string | null => {
+  const validateSelectedFile = (
+    file: Pick<File, 'name' | 'type' | 'size'>
+  ): string | null => {
     if (file.size <= 0) {
       return 'The selected file is empty. Please choose a valid timetable image.';
     }
@@ -59,7 +61,7 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
   };
 
   // Trigger file selection from user's device
-  const handleUploadPress = () => {
+  const handleUploadPress = async () => {
     if (isProcessing) return;
     setValidationError(null);
 
@@ -101,11 +103,70 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
 
       document.body.appendChild(fileInput);
       fileInput.click();
-    } else {
-      setValidationError(
-        'Native gallery image picking requires a native image picker module. Please use the web app or add schedule blocks manually.'
-      );
+      return;
     }
+
+    // Native iOS / Android: use expo-image-picker if available in this build
+    try {
+      const dynamicRequire = (globalThis as any)?.require;
+      const imagePicker =
+        typeof dynamicRequire === 'function'
+          ? dynamicRequire('expo-image-picker')
+          : null;
+
+      if (imagePicker?.launchImageLibraryAsync) {
+        const permission =
+          await imagePicker.requestMediaLibraryPermissionsAsync?.();
+        if (permission && permission.granted === false) {
+          setValidationError(
+            'Photo library permission is required to upload a timetable image.'
+          );
+          return;
+        }
+
+        const result = await imagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 1,
+        });
+
+        if (result.canceled || !result.assets?.[0]) {
+          return;
+        }
+
+        const asset = result.assets[0];
+        const fileName =
+          asset.fileName ||
+          asset.uri?.split('/').pop() ||
+          'timetable-upload.jpg';
+        const mimeType = asset.mimeType || 'image/jpeg';
+        const size = asset.fileSize ?? 1;
+
+        const err = validateSelectedFile({
+          name: fileName,
+          type: mimeType,
+          size,
+        });
+        if (err) {
+          setValidationError(err);
+          return;
+        }
+
+        onFilePicked({
+          name: fileName,
+          size,
+          type: mimeType,
+          uri: asset.uri,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to helpful native guidance when module is not bundled
+    }
+
+    setValidationError(
+      'Native photo library picking requires expo-image-picker in a development build. Please upload via Expo Web or add schedule blocks manually.'
+    );
   };
 
   return (

@@ -83,6 +83,7 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
   const [dayKey, setDayKey] = useState(getTodayDayKey());
   const [startTime, setStartTime] = useState('8:00 AM');
   const [endTime, setEndTime] = useState('9:30 AM');
+  const [room, setRoom] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -96,7 +97,8 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
         setDate(initialDate || getCurrentWeekDateForDayKey(resolvedDayKey));
         setStartTime(initialPeriod.startTime || '8:00 AM');
         setEndTime(initialPeriod.endTime || '9:30 AM');
-        setNotes(initialPeriod.notes || initialPeriod.room || '');
+        setRoom(initialPeriod.room || '');
+        setNotes(initialPeriod.notes || '');
       } else {
         const resolvedDayKey = selectedDayKey || getTodayDayKey();
         setActivityName('');
@@ -104,6 +106,7 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
         setDate(initialDate || getCurrentWeekDateForDayKey(resolvedDayKey));
         setStartTime('8:00 AM');
         setEndTime('9:30 AM');
+        setRoom('');
         setNotes('');
       }
       setErrorMessage(null);
@@ -173,6 +176,7 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
       startTime: trimmedStart,
       endTime: trimmedEnd,
       timeMarker: trimmedStart,
+      room: room.trim() || undefined,
       notes: notes.trim() || undefined,
     });
 
