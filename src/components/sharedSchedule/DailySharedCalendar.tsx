@@ -675,6 +675,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   avatarCircle: {
     width: 26,
@@ -695,12 +696,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    maxWidth: '100%',
   },
   friendNameText: {
     fontFamily: FONTS.bold,
     fontSize: 11.5,
     color: '#213326',
-    maxWidth: 58,
+    flexShrink: 1,
   },
   lockIcon: {
     marginLeft: 2,
@@ -805,8 +807,12 @@ const styles = StyleSheet.create({
 
   /* 4. Multi-Friend Columns & Green Schedule Tiles */
   columnsContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     flexDirection: 'row',
-    height: '100%',
     zIndex: 2,
   },
   friendColumn: {
