@@ -150,11 +150,23 @@ function buildAuthHeaders(): Record<string, string> {
 }
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
+  let response = await fetch(url, {
     method: 'GET',
     headers: buildAuthHeaders(),
     signal,
   });
+
+  // [HS-11] Automatically refresh an expired JWT once and retry
+  if (response.status === 401 && !signal?.aborted) {
+    const refreshed = await authService.refreshSession();
+    if (refreshed && !signal?.aborted) {
+      response = await fetch(url, {
+        method: 'GET',
+        headers: buildAuthHeaders(),
+        signal,
+      });
+    }
+  }
 
   let body: any = null;
   try {
@@ -929,23 +941,35 @@ export async function fetchGroupAvailability(options: {
  */
 export async function sendAvailabilityPing(
   targetUserId: string,
-  message?: string
+  message?: string,
+  signal?: AbortSignal
 ): Promise<void> {
-  const token = authService.getAccessToken();
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const buildPingInit = (): RequestInit => {
+    const token = authService.getAccessToken();
+    return {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        targetUserId,
+        ...(message ? { message } : {}),
+      }),
+      signal,
+    };
   };
 
-  const response = await fetch(`${API_BASE_URL}/notifications/ping`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      targetUserId,
-      ...(message ? { message } : {}),
-    }),
-  });
+  let response = await fetch(`${API_BASE_URL}/notifications/ping`, buildPingInit());
+
+  // [HS-11] Automatically refresh an expired JWT once and retry
+  if (response.status === 401 && !signal?.aborted) {
+    const refreshed = await authService.refreshSession();
+    if (refreshed && !signal?.aborted) {
+      response = await fetch(`${API_BASE_URL}/notifications/ping`, buildPingInit());
+    }
+  }
 
   let body: any = null;
   try {

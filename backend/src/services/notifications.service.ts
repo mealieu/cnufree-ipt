@@ -962,7 +962,12 @@ export class NotificationService {
     senderId: string,
     targetUserId: string,
     customMessage?: string
-  ): Promise<{ notification: FormattedNotificationResponse }> {
+  ): Promise<{
+    sent: boolean;
+    targetUserId: string;
+    title: string;
+    detailText: string;
+  }> {
     if (senderId === targetUserId) {
       throw new AppError(
         400,
@@ -979,7 +984,7 @@ export class NotificationService {
     const [blockedRes, friendshipRes, senderProfileRes] = await Promise.all([
       client
         .from('blocked_users')
-        .select('id')
+        .select('blocker_id, blocked_id')
         .or(
           `and(blocker_id.eq.${senderId},blocked_id.eq.${targetUserId}),and(blocker_id.eq.${targetUserId},blocked_id.eq.${senderId})`
         )
@@ -1040,7 +1045,8 @@ export class NotificationService {
       ? `${senderName}: ${customMessage}`
       : `${senderName} pinged you to check if you're free to catch up!`;
 
-    const { data: inserted, error: insertErr } = await client
+    // [HS-10] Insert without .select('*') because notifications_select_own RLS only allows auth.uid() = user_id (recipient)
+    const { error: insertErr } = await client
       .from('notifications')
       .insert({
         user_id: targetUserId,
@@ -1054,30 +1060,21 @@ export class NotificationService {
           action: 'ping',
           actorUsername: senderProfile?.username || '',
         } as Json,
-      })
-      .select('*')
-      .single();
+      });
 
-    if (insertErr || !inserted) {
+    if (insertErr) {
       throw new AppError(
         500,
         'DATABASE_ERROR',
-        `Failed to send availability ping: ${insertErr?.message || 'Insert failed'}`
+        `Failed to send availability ping: ${insertErr.message}`
       );
     }
 
     return {
-      notification: this.formatNotification(
-        inserted,
-        senderProfile
-          ? {
-              id: senderProfile.id,
-              full_name: senderName,
-              username: senderProfile.username,
-              avatar_url: senderProfile.avatar_url,
-            }
-          : null
-      ),
+      sent: true,
+      targetUserId,
+      title: 'Availability Ping',
+      detailText,
     };
   }
 }

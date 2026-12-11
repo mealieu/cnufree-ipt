@@ -157,12 +157,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
         }
         setLoadError(result.errorMessage);
 
-        // Reset group selection cleanly if a previously selected group no longer exists
+        // [HS-12] Reset group selection and immediately re-fetch 'all' availability if active group was deleted
         if (
           targetGroup !== 'all' &&
           !result.groups.some((g) => g.id === targetGroup)
         ) {
+          selectedGroupRef.current = 'all';
           setSelectedGroup('all');
+          const fallback = await fetchGroupAvailability({
+            groupId: 'all',
+            userActivities: result.scheduleActivities,
+            groups: result.groups,
+            signal: controller.signal,
+          });
+          if (isMountedRef.current && !controller.signal.aborted) {
+            setFriendsList(fallback.friends);
+            setBestWindow(fallback.bestWindow);
+            setLoadError(fallback.errorMessage);
+          }
         }
       } catch (err: any) {
         if (err?.name === 'AbortError' || !isMountedRef.current) {
@@ -222,11 +234,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
     [scheduleActivities, friendGroups]
   );
 
-  // Fetch live data on mount or when returning to Home from another tab/screen
+  // Fetch live data on mount or when returning to Home; abort in-flight requests when leaving Home ([HS-13])
   useEffect(() => {
     if (activeTab === 'home' && viewingSchedulePerson === null) {
       loadDashboard({ isRefresh: false, groupOverride: selectedGroupRef.current });
+    } else {
+      abortControllerRef.current?.abort();
     }
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [activeTab, viewingSchedulePerson, loadDashboard]);
 
   const onRefresh = useCallback(() => {

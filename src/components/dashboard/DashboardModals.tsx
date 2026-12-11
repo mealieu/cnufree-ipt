@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -45,13 +45,30 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   const [pingError, setPingError] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
+  // [HS-13] Mounted, visibility, active-friend, and AbortController guards for in-flight ping requests
+  const isMountedRef = useRef(true);
+  const visibleRef = useRef(visible);
+  const activeFriendIdRef = useRef<string | undefined>(friend?.id);
+  const pingAbortRef = useRef<AbortController | null>(null);
+  visibleRef.current = visible;
+  activeFriendIdRef.current = friend?.id;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      pingAbortRef.current?.abort();
+    };
+  }, []);
+
   // Reset in-modal ping confirmation, error, and avatar fallback state whenever modal closes or friend changes
   useEffect(() => {
+    pingAbortRef.current?.abort();
     setAvatarError(false);
+    setIsSendingPing(false);
+    setPingError(null);
     if (!visible) {
       setPingSent(false);
-      setIsSendingPing(false);
-      setPingError(null);
     }
   }, [visible, friend?.id]);
 
@@ -95,17 +112,44 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
 
   const handleSendPing = async () => {
     if (isSendingPing) return;
+    const targetId = friend.id;
+    pingAbortRef.current?.abort();
+    const controller = new AbortController();
+    pingAbortRef.current = controller;
+
     setIsSendingPing(true);
     setPingError(null);
     try {
-      await sendAvailabilityPing(friend.id);
+      await sendAvailabilityPing(targetId, undefined, controller.signal);
+      if (
+        !isMountedRef.current ||
+        !visibleRef.current ||
+        activeFriendIdRef.current !== targetId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setPingSent(true);
     } catch (err: any) {
+      if (
+        err?.name === 'AbortError' ||
+        !isMountedRef.current ||
+        !visibleRef.current ||
+        activeFriendIdRef.current !== targetId
+      ) {
+        return;
+      }
       setPingError(
         err?.message || 'Unable to send availability ping. Please try again.'
       );
     } finally {
-      setIsSendingPing(false);
+      if (
+        isMountedRef.current &&
+        activeFriendIdRef.current === targetId &&
+        !controller.signal.aborted
+      ) {
+        setIsSendingPing(false);
+      }
     }
   };
 
@@ -319,23 +363,26 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
   const handlePropose = async () => {
     const summaryText = `Hey! Let's meet up during ${formattedRange} (${bestWindow.description}). Suggested plan: ${bestWindow.suggestedActivity}`;
 
+    // [HS-14] Only mark copied/shared when clipboard write or Share.share actually succeeds
     if (Platform.OS === 'web') {
       try {
         if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(summaryText);
+          setProposalStatus('copied');
         }
       } catch {
-        // Ignore clipboard permission errors and still show proposal summary feedback
+        // Leave proposalStatus unchanged if clipboard permission is unavailable/denied
       }
-      setProposalStatus('copied');
       return;
     }
 
     try {
-      await Share.share({ message: summaryText });
-      setProposalStatus('shared');
+      const result = await Share.share({ message: summaryText });
+      if (result.action !== Share.dismissedAction) {
+        setProposalStatus('shared');
+      }
     } catch {
-      setProposalStatus('shared');
+      // Leave proposalStatus unchanged on share failure
     }
   };
 

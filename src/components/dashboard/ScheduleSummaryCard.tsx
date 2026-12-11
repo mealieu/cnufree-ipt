@@ -104,7 +104,7 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
         : DEFAULT_TIMELINE_MARKERS;
 
     const count = rawMarkers.length;
-    return rawMarkers.map((rawLabel, idx) => {
+    const rawPercents = rawMarkers.map((rawLabel, idx) => {
       const label = formatStandardTime(rawLabel) || rawLabel;
       const parsedHour = parseTimeToDecimalHour(label);
 
@@ -120,26 +120,37 @@ export const ScheduleSummaryCard: React.FC<ScheduleSummaryCardProps> = ({
         rawPercent = count > 1 ? (idx / (count - 1)) * 100 : 0;
       }
 
-      const clampedPercent = Math.max(0, Math.min(rawPercent, 100));
+      return { label, percent: Math.max(0, Math.min(rawPercent, 100)) };
+    });
+
+    // [HS-14] Enforce minimum horizontal gap so adjacent markers (e.g. 1:00 PM / 3:00 PM) never collide on 320px screens
+    const MIN_GAP_PERCENT = 24;
+    for (let i = 1; i < rawPercents.length; i++) {
+      if (rawPercents[i].percent - rawPercents[i - 1].percent < MIN_GAP_PERCENT) {
+        rawPercents[i].percent = Math.min(100, rawPercents[i - 1].percent + MIN_GAP_PERCENT);
+      }
+    }
+
+    return rawPercents.map(({ label, percent }) => {
       // [HS-08] Right-align markers near the end of the track so labels never wrap or clip on 320px–360px screens
-      if (clampedPercent >= 76) {
+      if (percent >= 76) {
         return {
           label,
           align: 'right' as const,
-          offsetPercent: Math.max(0, Math.min(100 - clampedPercent, 22)),
+          offsetPercent: Math.max(0, Math.min(100 - percent, 22)),
         };
       }
-      if (clampedPercent <= 15) {
+      if (percent <= 15) {
         return {
           label,
           align: 'left' as const,
-          offsetPercent: clampedPercent,
+          offsetPercent: percent,
         };
       }
       return {
         label,
         align: 'center' as const,
-        offsetPercent: clampedPercent,
+        offsetPercent: percent,
       };
     });
   }, [timeMarkers, dayStartHour, dayEndHour, totalHours]);
