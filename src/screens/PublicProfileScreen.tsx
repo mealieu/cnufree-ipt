@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Platform,
+  Share,
   StatusBar as RNStatusBar,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -158,6 +159,18 @@ export const PublicProfileScreen: React.FC<PublicProfileScreenProps> = ({
     });
   }, [sharedSchedule]);
 
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'shared' | 'error'>('idle');
+
+  const scheduleCopyStatusReset = () => {
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      setCopyStatus('idle');
+    }, 2200);
+  };
+
   const handleCopyCurrentLink = async () => {
     const url =
       Platform.OS === 'web' && typeof window !== 'undefined'
@@ -165,22 +178,67 @@ export const PublicProfileScreen: React.FC<PublicProfileScreenProps> = ({
         : publicProfile
           ? buildProfileShareUrl(publicProfile.username)
           : '';
-    if (!url) return;
-    try {
-      if (
-        Platform.OS === 'web' &&
-        typeof navigator !== 'undefined' &&
-        navigator.clipboard?.writeText
-      ) {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
-        if (copiedTimerRef.current) {
-          clearTimeout(copiedTimerRef.current);
+    if (!url) {
+      setCopyStatus('error');
+      scheduleCopyStatusReset();
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+          setCopyStatus('copied');
+          scheduleCopyStatusReset();
+          return;
         }
-        copiedTimerRef.current = setTimeout(() => setCopied(false), 2200);
+      } catch {
+        // Fall through to execCommand fallback for non-HTTPS web contexts
+      }
+
+      try {
+        if (typeof document !== 'undefined') {
+          const textarea = document.createElement('textarea');
+          textarea.value = url;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(textarea);
+          if (ok) {
+            setCopied(true);
+            setCopyStatus('copied');
+            scheduleCopyStatusReset();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to error status
+      }
+
+      setCopied(false);
+      setCopyStatus('error');
+      scheduleCopyStatusReset();
+      return;
+    }
+
+    try {
+      const result = await Share.share({
+        message: url,
+        url,
+      });
+      if (result.action !== Share.dismissedAction) {
+        setCopied(true);
+        setCopyStatus('shared');
+        scheduleCopyStatusReset();
       }
     } catch {
-      // Ignore clipboard restriction
+      setCopied(false);
+      setCopyStatus('error');
+      scheduleCopyStatusReset();
     }
   };
 
@@ -274,7 +332,15 @@ export const PublicProfileScreen: React.FC<PublicProfileScreenProps> = ({
                   activeOpacity={0.8}
                 >
                   <Text style={styles.secondaryBtnText}>
-                    {copied ? 'Link Copied!' : 'Copy Profile Link'}
+                    {copyStatus === 'copied'
+                      ? 'Link Copied!'
+                      : copyStatus === 'shared'
+                        ? 'Link Shared!'
+                        : copyStatus === 'error'
+                          ? 'Unable to Copy'
+                          : Platform.OS === 'web'
+                            ? 'Copy Profile Link'
+                            : 'Share Profile Link'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity

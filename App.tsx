@@ -26,6 +26,14 @@ interface PublicWebRoute {
   identifier: string;
 }
 
+function safeDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 function parsePublicWebRoute(): PublicWebRoute | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') {
     return null;
@@ -33,16 +41,20 @@ function parsePublicWebRoute(): PublicWebRoute | null {
   const path = (window.location?.pathname || '').replace(/\/+$/, '');
   const profileMatch = path.match(/^\/profile\/([^/]+)$/i);
   if (profileMatch && profileMatch[1]) {
+    const decoded = safeDecodeURIComponent(profileMatch[1]);
+    if (!decoded) return null;
     return {
       mode: 'profile',
-      identifier: decodeURIComponent(profileMatch[1]),
+      identifier: decoded,
     };
   }
   const sharedMatch = path.match(/^\/shared\/([^/]+)$/i);
   if (sharedMatch && sharedMatch[1]) {
+    const decoded = safeDecodeURIComponent(sharedMatch[1]);
+    if (!decoded) return null;
     return {
       mode: 'shared',
-      identifier: decodeURIComponent(sharedMatch[1]),
+      identifier: decoded,
     };
   }
   return null;
@@ -206,6 +218,7 @@ export default function App() {
           }}
           onRequestNewLink={() => {
             setRecoveryParams(null);
+            authService.setSessionActive(false);
             setIsAuthenticated(false);
             setAuthInitialMode('forgot');
             setAuthInfoMessage(null);
@@ -213,6 +226,8 @@ export default function App() {
           }}
           onBackToSignIn={() => {
             setRecoveryParams(null);
+            authService.setSessionActive(false);
+            setIsAuthenticated(false);
             setAuthInitialMode('login');
             setAuthInfoMessage(null);
             setShowAuthScreen(true);

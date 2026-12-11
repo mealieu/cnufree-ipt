@@ -214,13 +214,7 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                   </TouchableOpacity>
 
                   {/* Category 3: Selected Friends ▶ */}
-                  <TouchableOpacity
-                    style={styles.figmaOptionRow}
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      setSelected('selected_friends');
-                    }}
-                  >
+                  <View style={styles.figmaOptionRow}>
                     <TouchableOpacity
                       style={styles.figmaBadge}
                       activeOpacity={0.7}
@@ -228,6 +222,8 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                         setSelected('selected_friends');
                         setIsConfiguringAccess(true);
                       }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Configure Selected Friends schedule visibility"
                     >
                       <Text style={styles.figmaBadgeText}>Selected Friends</Text>
                       {/* Black Right Triangle Indicator ▶ */}
@@ -241,14 +237,25 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                         <Path d="M0.5 1L8 5.5L0.5 10V1Z" fill="#151F17" />
                       </Svg>
                     </TouchableOpacity>
-                    <View
-                      style={[
-                        styles.figmaRadioCircle,
-                        selected === 'selected_friends' &&
-                          styles.figmaRadioCircleSelected,
-                      ]}
-                    />
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSelected('selected_friends');
+                      }}
+                      activeOpacity={0.8}
+                      hitSlop={{ top: 10, bottom: 10, left: 16, right: 10 }}
+                      accessibilityRole="radio"
+                      accessibilityLabel="Select Selected Friends visibility"
+                      accessibilityState={{ selected: selected === 'selected_friends' }}
+                    >
+                      <View
+                        style={[
+                          styles.figmaRadioCircle,
+                          selected === 'selected_friends' &&
+                            styles.figmaRadioCircleSelected,
+                        ]}
+                      />
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {/* Selected Friends & Groups Access Summary & Customizer Pill */}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -71,6 +71,15 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
   const [selectedFriendFilterId, setSelectedFriendFilterId] = useState<
     string | 'all'
   >('all');
+
+  useEffect(() => {
+    if (
+      selectedFriendFilterId !== 'all' &&
+      !friends.some((f) => f.id === selectedFriendFilterId)
+    ) {
+      setSelectedFriendFilterId('all');
+    }
+  }, [friends, selectedFriendFilterId]);
 
   const selectedDateKey = useMemo(
     () => formatDateKey(currentDate),
@@ -255,53 +264,61 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
               const isSelected = row.day.dateKey === selectedDateKey;
 
               return (
-                <TouchableOpacity
+                <View
                   key={row.day.dateKey}
                   style={[
                     styles.timelineDayRow,
                     isSelected && styles.timelineDayRowSelected,
                   ]}
-                  onPress={() => {
-                    if (isSelected && onOpenDayView) {
-                      onOpenDayView(row.day.date);
-                    } else {
-                      onSelectDate(row.day.date);
-                    }
-                  }}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${row.day.rowLabel}, ${row.windowLabel}`}
                 >
                   {/* Left active indicator bar when selected */}
                   {isSelected && <View style={styles.selectedRowLeftAccent} />}
 
-                  {/* Day & Date Label (e.g. "Mon 19") */}
-                  <Text
-                    style={[
-                      styles.rowDayLabel,
-                      isSelected && styles.rowDayLabelSelected,
-                    ]}
+                  <TouchableOpacity
+                    style={{
+                      flex: 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                    }}
+                    onPress={() => {
+                      if (isSelected && onOpenDayView) {
+                        onOpenDayView(row.day.date);
+                      } else {
+                        onSelectDate(row.day.date);
+                      }
+                    }}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${row.day.rowLabel}, ${row.windowLabel}`}
                   >
-                    {row.day.rowLabel}
-                  </Text>
+                    {/* Day & Date Label (e.g. "Mon 19") */}
+                    <Text
+                      style={[
+                        styles.rowDayLabel,
+                        isSelected && styles.rowDayLabelSelected,
+                      ]}
+                    >
+                      {row.day.rowLabel}
+                    </Text>
 
-                  {/* Segmented Horizontal Availability Timeline Bar */}
-                  <View style={styles.timelineBarTrack}>
-                    {row.segments.map((seg) => (
-                      <View
-                        key={seg.id}
-                        style={[
-                          styles.timelineSegment,
-                          { flex: seg.durationRatio },
-                          seg.status === 'all-free'
-                            ? styles.segmentAllFree
-                            : seg.status === 'some-free'
-                              ? styles.segmentSomeFree
-                              : styles.segmentBusy,
-                        ]}
-                      />
-                    ))}
-                  </View>
+                    {/* Segmented Horizontal Availability Timeline Bar */}
+                    <View style={styles.timelineBarTrack}>
+                      {row.segments.map((seg) => (
+                        <View
+                          key={seg.id}
+                          style={[
+                            styles.timelineSegment,
+                            { flex: seg.durationRatio },
+                            seg.status === 'all-free'
+                              ? styles.segmentAllFree
+                              : seg.status === 'some-free'
+                                ? styles.segmentSomeFree
+                                : styles.segmentBusy,
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  </TouchableOpacity>
 
                   {/* Right Window Count + Chevron */}
                   <TouchableOpacity
@@ -331,7 +348,7 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                       />
                     </Svg>
                   </TouchableOpacity>
-                </TouchableOpacity>
+                </View>
               );
             })}
           </View>
@@ -468,17 +485,25 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
 
               return (
                 <View key={friend.id} style={styles.memberWeekCard}>
-                  <TouchableOpacity
-                    style={styles.memberCardHeader}
-                    onPress={() => onFriendPress?.(friend)}
-                    activeOpacity={0.75}
-                  >
-                    <View style={styles.memberAvatar}>
-                      <Text style={styles.memberAvatarText}>
-                        {friend.initials}
-                      </Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
+                  <View style={styles.memberCardHeader}>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                      }}
+                      onPress={() => onFriendPress?.(friend)}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View ${friend.name}'s schedule`}
+                    >
+                      <View style={styles.memberAvatar}>
+                        <Text style={styles.memberAvatarText}>
+                          {friend.initials}
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
                       <View style={styles.memberNameRow}>
                         <Text style={styles.memberNameText}>{friend.name}</Text>
                         {(friend.isPrivate || friend.scheduleState === 'privacy-restricted') && (
@@ -551,7 +576,8 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                                     dayItems.length === 1 ? 'class' : 'classes'
                                   } on ${activeDayRow.day.rowLabel}`}
                       </Text>
-                    </View>
+                      </View>
+                    </TouchableOpacity>
 
                     {onOpenDayView && (
                       <TouchableOpacity
@@ -561,7 +587,7 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                         <Text style={styles.openDayGridBtnText}>Day grid</Text>
                       </TouchableOpacity>
                     )}
-                  </TouchableOpacity>
+                  </View>
 
                   {/* Member's Schedule Blocks on this Day */}
                   {friend.isUnavailable || friend.scheduleState === 'unavailable' ? (
@@ -594,6 +620,11 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                       {dayItems.map((item) => {
                         const palette =
                           GREEN_TILE_PALETTES[item.colorVariant || 'forest'];
+                        const isMasked = Boolean(
+                          item.isPrivate ||
+                            friend.isPrivate ||
+                            friend.scheduleState === 'privacy-restricted'
+                        );
                         return (
                           <TouchableOpacity
                             key={item.id}
@@ -614,7 +645,7 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                               ]}
                               numberOfLines={1}
                             >
-                              {item.isPrivate ? '🔒 Busy' : item.title}
+                              {isMasked ? '🔒 Busy' : item.title}
                             </Text>
                             <Text
                               style={[
@@ -624,9 +655,7 @@ export const WeeklySharedCalendar: React.FC<WeeklySharedCalendarProps> = ({
                             >
                               {item.timeRange ||
                                 `${item.startTime} – ${item.endTime}`}
-                              {item.room && !item.isPrivate
-                                ? ` · ${item.room}`
-                                : ''}
+                              {item.room && !isMasked ? ` · ${item.room}` : ''}
                             </Text>
                           </TouchableOpacity>
                         );

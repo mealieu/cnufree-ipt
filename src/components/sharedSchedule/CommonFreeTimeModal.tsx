@@ -195,11 +195,13 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <Pressable style={styles.overlay} onPress={onClose}>
+      <View style={styles.overlay}>
         <Pressable
-          style={styles.sheetContainer}
-          onPress={(e) => e.stopPropagation()}
-        >
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Close common free time dialog"
+        />
+        <View style={styles.sheetContainer}>
           {/* Top Pill Handle */}
           <View style={styles.handleBar} />
 
@@ -437,10 +439,35 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
                       friend.scheduleByDate[dateKey]?.filter(
                         (item) => item.isBusy
                       ) || [];
-                    const summary =
-                      schedule.length > 0
-                        ? schedule.map((s) => s.title).join(', ')
-                        : 'No classes';
+                    const isRestricted =
+                      friend.isPrivate ||
+                      friend.scheduleState === 'privacy-restricted';
+                    let summary: string;
+                    if (
+                      friend.isUnavailable ||
+                      friend.scheduleState === 'unavailable'
+                    ) {
+                      summary = 'Unavailable';
+                    } else if (
+                      friend.hasMissingSchedule ||
+                      friend.scheduleState === 'missing'
+                    ) {
+                      summary = 'Schedule not shared';
+                    } else if (friend.canViewSchedule === false) {
+                      summary = 'Private schedule';
+                    } else if (isRestricted) {
+                      summary =
+                        schedule.length > 0
+                          ? 'Busy (availability only)'
+                          : 'Free';
+                    } else {
+                      summary =
+                        schedule.length > 0
+                          ? schedule
+                              .map((s) => (s.isPrivate ? 'Busy' : s.title))
+                              .join(', ')
+                          : 'No classes';
+                    }
 
                     return (
                       <TouchableOpacity
@@ -496,8 +523,8 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
               </>
             )}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 };

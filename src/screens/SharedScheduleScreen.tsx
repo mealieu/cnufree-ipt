@@ -447,10 +447,12 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
           animationType="fade"
           onRequestClose={() => setSelectedItemModal(null)}
         >
-          <Pressable
-            style={styles.modalOverlay}
-            onPress={() => setSelectedItemModal(null)}
-          >
+          <View style={styles.modalOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setSelectedItemModal(null)}
+              accessibilityLabel="Dismiss schedule details"
+            />
             <View style={styles.detailCard}>
               <View style={styles.detailHeader}>
                 <TouchableOpacity
@@ -558,7 +560,7 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
                 <Text style={styles.closeModalButtonText}>Close</Text>
               </TouchableOpacity>
             </View>
-          </Pressable>
+          </View>
         </Modal>
       )}
 

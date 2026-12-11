@@ -1099,14 +1099,25 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                           </TouchableOpacity>
 
                           {/* Column Schedule Blocks */}
-                          <TouchableOpacity
-                            activeOpacity={1}
-                            onPress={() => handleSelectDayFromWeek(day.date)}
+                          <View
                             style={[
                               styles.weekDayGridContent,
                               { height: TOTAL_HOURS * HOUR_HEIGHT },
                             ]}
                           >
+                            {/* Sibling background tap target to open day view (avoids nested touchables on web) */}
+                            <Pressable
+                              style={{
+                                position: 'absolute',
+                                top: 0,
+                                right: 0,
+                                bottom: 0,
+                                left: 0,
+                              }}
+                              onPress={() => handleSelectDayFromWeek(day.date)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open ${day.dayShort} ${day.dayNumber} schedule`}
+                            />
                             {/* Hour grid lines */}
                             {TIMELINE_HOURS.map((item, index) => (
                               <View
@@ -1282,7 +1293,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                                 </TouchableOpacity>
                               );
                             })}
-                          </TouchableOpacity>
+                          </View>
                         </View>
                       );
                     })}
@@ -1467,11 +1478,19 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
         animationType="fade"
         onRequestClose={() => setPrivateNoticeSlot(null)}
       >
-        <Pressable
-          style={styles.privacyModalOverlay}
-          onPress={() => setPrivateNoticeSlot(null)}
-        >
-          <Pressable style={styles.privacyModalContainer}>
+        <View style={styles.privacyModalOverlay}>
+          <Pressable
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+            }}
+            onPress={() => setPrivateNoticeSlot(null)}
+            accessibilityLabel="Dismiss privacy notice"
+          />
+          <View style={styles.privacyModalContainer}>
             <View style={styles.privacyModalHeader}>
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
                 <Rect
@@ -1502,8 +1521,8 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
             >
               <Text style={styles.privacyModalCloseBtnText}>Got it</Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       {/* Bottom Nav Bar */}

@@ -722,7 +722,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           <FriendGroupsSection
             groups={filteredGroups}
             totalCount={friendGroups.length}
-            isManaging={isManagingGroups || searchQuery.trim().length > 0}
+            isManaging={isManagingGroups}
             selectedGroupId={selectedGroupId}
             onToggleManage={handleToggleManageGroups}
             onSelectGroup={handleSelectGroup}
