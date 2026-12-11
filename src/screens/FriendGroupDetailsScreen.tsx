@@ -295,7 +295,12 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
 
           {/* MEMBERS LIST */}
           <View style={styles.membersList}>
-            {members.map(member => (
+            {members.length === 0 ? (
+              <Text style={[styles.memberCount, { textAlign: 'center', paddingVertical: 16 }]}>
+                No members yet. Tap "+ Add members" to add friends to this group.
+              </Text>
+            ) : (
+              members.map(member => (
               <View key={member.id} style={styles.memberRow}>
                 <View style={styles.profilePicPlaceholder}>
                   <Text style={styles.avatarInitials}>
@@ -315,7 +320,8 @@ export const FriendGroupDetailsScreen: React.FC<FriendGroupDetailsScreenProps> =
                   <Text style={styles.removeButtonText}>Remove</Text>
                 </TouchableOpacity>
               </View>
-            ))}
+              ))
+            )}
           </View>
 
         </View>

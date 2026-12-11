@@ -188,12 +188,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           }
         } else {
           setScreenStatus('error');
-          setValidationErrors([
-            {
-              id: `notif-load-error-${Date.now()}`,
-              message: errorMessage,
-            },
-          ]);
+          setValidationErrors([]);
         }
       } finally {
         if (isMountedRef.current && !controller.signal.aborted) {

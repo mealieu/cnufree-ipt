@@ -355,7 +355,7 @@ export const AddEditScheduleEntryModal: React.FC<AddEditScheduleEntryModalProps>
                         setEndTime(val);
                         if (errorMessage) setErrorMessage(null);
                       }}
-                      placeholder="3:00 AM"
+                      placeholder="3:00 PM"
                       placeholderTextColor="#7D8D7E"
                       accessibilityLabel="End Time"
                     />

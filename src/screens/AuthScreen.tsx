@@ -659,6 +659,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    marginTop: 14,
     marginBottom: 12,
   },
   errorBannerText: {
@@ -673,6 +674,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    marginTop: 14,
     marginBottom: 12,
   },
   infoBannerText: {

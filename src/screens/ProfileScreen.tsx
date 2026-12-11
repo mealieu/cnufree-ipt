@@ -59,7 +59,6 @@ export interface ProfileScreenProps {
   onNavigateTab?: (tab: TabId) => void;
   onLogout?: () => void;
   onEditProfile?: () => void;
-  onViewMySchedule?: () => void;
 }
 
 const SCHEDULE_MANAGEMENT_ITEMS: SettingItemConfig[] = [
@@ -384,10 +383,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       return;
     }
 
+    const peopleCount = updatedEntities.filter((e) => !e.isGroup).length;
+    const groupCount = updatedEntities.filter((e) => e.isGroup).length;
+    const parts: string[] = [];
+    if (peopleCount > 0) {
+      parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`);
+    }
+    if (groupCount > 0) {
+      parts.push(`${groupCount} ${groupCount === 1 ? 'group' : 'groups'}`);
+    }
     showFeedback(
-      `Group permissions saved for ${updatedEntities.length} person${
-        updatedEntities.length === 1 ? '' : 's'
-      } & groups!`
+      parts.length > 0
+        ? `Group permissions saved for ${parts.join(' & ')}!`
+        : 'Group permissions cleared!'
     );
   };
 

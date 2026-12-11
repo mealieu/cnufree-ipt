@@ -37,7 +37,6 @@ import { FriendGroupsSection } from '../components/friends/FriendGroupsSection';
 import { CreateFriendGroupScreen } from './CreateFriendGroupScreen';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { FriendScheduleScreen } from './FriendScheduleScreen';
-// TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
 import { ReceivedFriendRequestsScreen } from './ReceivedFriendRequestsScreen';
 import { FriendSearchScreen } from './FriendSearchScreen';
 import { FriendGroupDetailsScreen } from './FriendGroupDetailsScreen';
@@ -62,8 +61,6 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   // Section Interactive States
   const [isViewingAllConnectedList, setIsViewingAllConnectedList] =
     useState<boolean>(false);
-  const [activeRequestPreview, setActiveRequestPreview] =
-    useState<FriendRequestDirection | null>(null);
   const [isManagingGroups, setIsManagingGroups] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -74,7 +71,6 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
   const [selectedScheduleFriend, setSelectedScheduleFriend] =
     useState<FriendAvailability | null>(null);
 
-  // TODO: [TEMP HARNESS FOR FS-04 - REMOVE ON MERGE]
   const [isViewingReceivedScreen, setIsViewingReceivedScreen] = useState<boolean>(false);
   const [requestsInitialTab, setRequestsInitialTab] = useState<'received' | 'sent'>('received');
 
@@ -713,7 +709,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
             sentCount={sentRequests.length}
             receivedRequests={receivedRequests.filter((r) => r.status === 'pending')}
             sentRequests={sentRequests}
-            activePreviewType={activeRequestPreview}
+            activePreviewType={null}
             onPressReceived={handlePressReceived}
             onPressSent={handlePressSent}
           />

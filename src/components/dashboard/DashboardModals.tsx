@@ -349,10 +349,12 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
   onOpenSharedSchedule,
 }) => {
   const [proposalStatus, setProposalStatus] = useState<'idle' | 'copied' | 'shared'>('idle');
+  const [proposalError, setProposalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) {
       setProposalStatus('idle');
+      setProposalError(null);
     }
   }, [visible, bestWindow?.timeRange]);
 
@@ -362,6 +364,7 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
 
   const handlePropose = async () => {
     const summaryText = `Hey! Let's meet up during ${formattedRange} (${bestWindow.description}). Suggested plan: ${bestWindow.suggestedActivity}`;
+    setProposalError(null);
 
     // [HS-14] Only mark copied/shared when clipboard write or Share.share actually succeeds
     if (Platform.OS === 'web') {
@@ -369,10 +372,12 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
         if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(summaryText);
           setProposalStatus('copied');
+          return;
         }
       } catch {
-        // Leave proposalStatus unchanged if clipboard permission is unavailable/denied
+        // Fall through to inline error message
       }
+      setProposalError('Unable to copy to clipboard in this browser. You can open the Shared Tab instead.');
       return;
     }
 
@@ -382,7 +387,7 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
         setProposalStatus('shared');
       }
     } catch {
-      // Leave proposalStatus unchanged on share failure
+      setProposalError('Unable to open the share sheet right now. Please try again.');
     }
   };
 
@@ -435,6 +440,19 @@ export const BestWindowModal: React.FC<BestWindowModalProps> = ({
                 {proposalStatus === 'copied'
                   ? `✓ Proposal copied (${formattedRange})! Paste it in chat or open the Shared Calendar below.`
                   : `✓ Proposal ready for ${formattedRange}!`}
+              </Text>
+            </View>
+          )}
+
+          {proposalError && (
+            <View
+              style={[
+                modalStyles.feedbackBanner,
+                { backgroundColor: '#FDECEC', borderColor: '#C64848' },
+              ]}
+            >
+              <Text style={[modalStyles.feedbackBannerText, { color: '#9E2424' }]}>
+                {proposalError}
               </Text>
             </View>
           )}

@@ -88,7 +88,7 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
       .map((g) => ({
         id: g.id,
         name: g.name,
-        handle: `${g.memberCount} members`,
+        handle: `${g.memberCount} ${g.memberCount === 1 ? 'member' : 'members'}`,
         isGroup: true,
         avatarInitials: g.name.slice(0, 2).toUpperCase(),
         accessLevel: 'full_view' as GroupAccessLevel,
@@ -163,7 +163,7 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
               />
 
               {/* Suggestions dropdown if search query is active */}
-              {suggestions.length > 0 && (
+              {suggestions.length > 0 ? (
                 <View style={styles.suggestionBox}>
                   {suggestions.slice(0, 4).map((sug) => (
                     <TouchableOpacity
@@ -184,7 +184,21 @@ export const GroupPermissionsModal: React.FC<GroupPermissionsModalProps> = ({
                     </TouchableOpacity>
                   ))}
                 </View>
-              )}
+              ) : searchQuery.trim().length > 0 ? (
+                <View style={styles.suggestionBox}>
+                  <Text
+                    style={{
+                      color: '#5C6F5F',
+                      fontSize: 13,
+                      textAlign: 'center',
+                      paddingVertical: 10,
+                      paddingHorizontal: 12,
+                    }}
+                  >
+                    No matching friends or groups found.
+                  </Text>
+                </View>
+              ) : null}
 
               {/* List of entities with access */}
               {entities.length === 0 ? (

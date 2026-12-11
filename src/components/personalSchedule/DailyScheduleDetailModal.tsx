@@ -73,12 +73,17 @@ export const DailyScheduleDetailModal: React.FC<DailyScheduleDetailModalProps> =
             <View style={styles.statBar}>
               <View style={styles.statItem}>
                 <View style={styles.busyDot} />
-                <Text style={styles.statText}>{activityCount} Activity Periods</Text>
+                <Text style={styles.statText}>
+                  {activityCount}{' '}
+                  {activityCount === 1 ? 'Activity Period' : 'Activity Periods'}
+                </Text>
               </View>
               <View style={styles.statDivider} />
               <View style={styles.statItem}>
                 <View style={styles.freeDot} />
-                <Text style={styles.statText}>{freeCount} Free Slots</Text>
+                <Text style={styles.statText}>
+                  {freeCount} {freeCount === 1 ? 'Free Slot' : 'Free Slots'}
+                </Text>
               </View>
             </View>
 

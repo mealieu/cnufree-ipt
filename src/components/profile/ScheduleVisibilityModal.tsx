@@ -480,7 +480,8 @@ export const ScheduleVisibilityModal: React.FC<ScheduleVisibilityModalProps> = (
                                 {group.name}
                               </Text>
                               <Text style={styles.subViewItemSubtitle}>
-                                {group.memberCount} members
+                                {group.memberCount}{' '}
+                                {group.memberCount === 1 ? 'member' : 'members'}
                               </Text>
                             </View>
                           </View>

@@ -379,7 +379,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onLogout }) => {
       <ProfileScreen
         onNavigateTab={(tab) => setActiveTab(tab)}
         onLogout={onLogout}
-        onViewMySchedule={() => setViewingSchedulePerson('me')}
       />
     );
   }

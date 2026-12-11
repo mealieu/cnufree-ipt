@@ -169,10 +169,12 @@ export const AvailabilityTimelineSlider: React.FC<AvailabilityTimelineSliderProp
     <View style={styles.wrapper}>
       {/* Active Window Label & Density Summary */}
       <View style={styles.metaRow}>
-        <Text style={styles.periodTitle}>
+        <Text style={styles.periodTitle} numberOfLines={1}>
           {currentPeriod.periodLabel} · {rangeLabel}
         </Text>
-        <Text style={styles.densityMeta}>{summaryLabel}</Text>
+        <Text style={styles.densityMeta} numberOfLines={1}>
+          {summaryLabel}
+        </Text>
       </View>
 
       <View style={styles.container}>
@@ -230,16 +232,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 6,
     marginBottom: 5,
   },
   periodTitle: {
+    flexShrink: 1,
     fontFamily: FONTS.bold,
     fontSize: 11.5,
     color: COLORS.textDark,
     letterSpacing: 0.1,
   },
   densityMeta: {
+    flexShrink: 0,
     fontFamily: FONTS.medium,
     fontSize: 11,
     color: COLORS.textSubtle,
