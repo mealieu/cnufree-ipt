@@ -92,6 +92,19 @@ async function requestJson<T>(
       body: hasBody ? JSON.stringify(options?.body) : undefined,
       signal: options?.signal,
     });
+
+    // [N-16] Automatically refresh an expired JWT once and retry
+    if (response.status === 401 && !options?.signal?.aborted) {
+      const refreshed = await authService.refreshSession();
+      if (refreshed && !options?.signal?.aborted) {
+        response = await fetch(`${API_BASE_URL}${path}`, {
+          method,
+          headers: buildAuthHeaders(hasBody),
+          body: hasBody ? JSON.stringify(options?.body) : undefined,
+          signal: options?.signal,
+        });
+      }
+    }
   } catch (err: any) {
     if (err?.name === 'AbortError') {
       throw err;

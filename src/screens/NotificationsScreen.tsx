@@ -15,6 +15,8 @@ import {
   Platform,
   StatusBar as RNStatusBar,
   RefreshControl,
+  ActivityIndicator,
+  AppState,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path } from 'react-native-svg';
@@ -32,7 +34,6 @@ import { FriendAvailability } from '../types/dashboard';
 import {
   getFilteredNotifications,
   groupNotificationsByTime,
-  getUnreadNotificationCount,
   validateUserInteractionInput,
 } from '../mock/notificationsData';
 import { notificationsService } from '../services/notificationsService';
@@ -55,13 +56,17 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 }) => {
   // 1. Notifications Collection State (live from backend /api/notifications)
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [serverUnreadCount, setServerUnreadCount] = useState<number>(0);
 
   // 2. Filter Mode ('all' | 'unread') (NS-01)
   const [filterMode, setFilterMode] = useState<NotificationFilterMode>('all');
 
-  // 3. Screen Status ('loaded' | 'loading' | 'empty' | 'error') (NS-02)
+  // 3. Screen Status & Pagination ('loaded' | 'loading' | 'empty' | 'error') (NS-02 / N-17)
   const [screenStatus, setScreenStatus] =
     useState<NotificationScreenStatus>('loading');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
 
   // 4. Pull-to-refresh & Action Submitting State
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -89,6 +94,16 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const filterModeRef = useRef<NotificationFilterMode>(filterMode);
+  const currentPageRef = useRef<number>(currentPage);
+
+  useEffect(() => {
+    filterModeRef.current = filterMode;
+  }, [filterMode]);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -125,22 +140,30 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     []
   );
 
-  // Fetch live notifications from GET /api/notifications
+  // Fetch live notifications from GET /api/notifications (supports server filter & pagination)
   const loadNotifications = useCallback(
     async (options?: {
       isRefresh?: boolean;
       silent?: boolean;
       showSuccessToast?: boolean;
+      filterOverride?: NotificationFilterMode;
+      page?: number;
+      append?: boolean;
     }) => {
       const isRefresh = options?.isRefresh === true;
       const silent = options?.silent === true;
       const showSuccessToast = options?.showSuccessToast === true;
+      const append = options?.append === true;
+      const targetFilter = options?.filterOverride ?? filterModeRef.current;
+      const targetPage = options?.page ?? 1;
 
       fetchAbortRef.current?.abort();
       const controller = new AbortController();
       fetchAbortRef.current = controller;
 
-      if (isRefresh) {
+      if (append) {
+        setIsLoadingMore(true);
+      } else if (isRefresh) {
         setRefreshing(true);
       } else if (!silent) {
         setScreenStatus('loading');
@@ -148,8 +171,8 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
 
       try {
         const result = await notificationsService.listNotifications({
-          filter: 'all',
-          page: 1,
+          filter: targetFilter,
+          page: targetPage,
           limit: 50,
           signal: controller.signal,
         });
@@ -158,9 +181,26 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           return;
         }
 
-        setNotifications(result.notifications);
+        let nextLength = result.notifications.length;
+        if (append) {
+          setNotifications((prev) => {
+            const seen = new Set(prev.map((n) => n.id));
+            const merged = [
+              ...prev,
+              ...result.notifications.filter((n) => !seen.has(n.id)),
+            ];
+            nextLength = merged.length;
+            return merged;
+          });
+        } else {
+          setNotifications(result.notifications);
+        }
+
+        setServerUnreadCount(result.unreadCount);
+        setCurrentPage(result.page);
+        setTotalPages(result.totalPages);
         setValidationErrors([]);
-        setScreenStatus(result.notifications.length === 0 ? 'empty' : 'loaded');
+        setScreenStatus(nextLength === 0 ? 'empty' : 'loaded');
 
         if (showSuccessToast) {
           showToast({
@@ -178,7 +218,13 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           err?.message ||
           "Couldn't load notifications. Check your connection and try again.";
 
-        if (isRefresh || silent) {
+        if (append) {
+          showToast({
+            variant: 'error',
+            title: 'Could not load more notifications',
+            message: errorMessage,
+          });
+        } else if (isRefresh || silent) {
           if (isRefresh) {
             showToast({
               variant: 'error',
@@ -193,23 +239,76 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       } finally {
         if (isMountedRef.current && !controller.signal.aborted) {
           setRefreshing(false);
+          setIsLoadingMore(false);
         }
       }
     },
     [showToast]
   );
 
+  // Load notifications on mount and whenever filterMode ('all' | 'unread') changes
   useEffect(() => {
-    void loadNotifications();
-  }, [loadNotifications]);
+    void loadNotifications({ filterOverride: filterMode, page: 1 });
+  }, [filterMode, loadNotifications]);
 
-  // Unread notifications count (syncs with BottomNavBar badge)
-  const unreadCount = useMemo(() => {
-    if (screenStatus === 'empty') {
-      return 0;
+  // [N-18] Live synchronization: poll silently every 15s & refresh on AppState foreground
+  useEffect(() => {
+    if (
+      viewingFriendSchedule ||
+      isViewingFriendRequests ||
+      isViewingFindFriends
+    ) {
+      return;
     }
-    return getUnreadNotificationCount(notifications);
-  }, [notifications, screenStatus]);
+
+    const POLL_INTERVAL_MS = 15_000;
+    const syncNotifications = () => {
+      if (currentPageRef.current > 1) {
+        void notificationsService
+          .getUnreadCount()
+          .then((count) => {
+            if (isMountedRef.current) {
+              setServerUnreadCount(count);
+            }
+          })
+          .catch(() => {
+            // Ignore transient background poll errors
+          });
+        return;
+      }
+
+      void loadNotifications({
+        silent: true,
+        filterOverride: filterModeRef.current,
+        page: 1,
+      });
+    };
+
+    const intervalId = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        syncNotifications();
+      }
+    }, POLL_INTERVAL_MS);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncNotifications();
+      }
+    });
+
+    return () => {
+      clearInterval(intervalId);
+      appStateSub.remove();
+    };
+  }, [
+    viewingFriendSchedule,
+    isViewingFriendRequests,
+    isViewingFindFriends,
+    loadNotifications,
+  ]);
+
+  // Authoritative unread notifications count from backend (syncs with BottomNavBar badge)
+  const unreadCount = serverUnreadCount;
 
   useEffect(() => {
     if (screenStatus === 'loaded' || screenStatus === 'empty') {
@@ -231,8 +330,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   const isMarkAllDisabled =
     isMarkingAllRead ||
     screenStatus !== 'loaded' ||
-    unreadCount === 0 ||
-    filteredNotifications.length === 0;
+    unreadCount === 0;
 
   // Persist single notification as read via PATCH /api/notifications/:id/read
   const persistMarkAsRead = useCallback(
@@ -246,6 +344,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           item.id === target.id ? { ...item, isRead: true } : item
         )
       );
+      setServerUnreadCount((prev) => Math.max(0, prev - 1));
 
       try {
         await notificationsService.markAsRead(target.id);
@@ -256,6 +355,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
             item.id === target.id ? { ...item, isRead: false } : item
           )
         );
+        setServerUnreadCount((prev) => prev + 1);
         showToast({
           variant: 'error',
           title: 'Could not mark as read',
@@ -278,6 +378,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
           item.id === target.id ? { ...item, isRead: false } : item
         )
       );
+      setServerUnreadCount((prev) => prev + 1);
 
       try {
         await notificationsService.markAsUnread(target.id);
@@ -288,6 +389,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
             item.id === target.id ? { ...item, isRead: true } : item
           )
         );
+        setServerUnreadCount((prev) => Math.max(0, prev - 1));
         showToast({
           variant: 'error',
           title: 'Could not mark as unread',
@@ -326,6 +428,10 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       setNotifications((prev) =>
         prev.map((item) => ({ ...item, isRead: true }))
       );
+      setServerUnreadCount(0);
+      if (filterModeRef.current === 'unread') {
+        setScreenStatus('empty');
+      }
       showToast({
         variant: 'success',
         title: 'All notifications marked as read',
@@ -782,6 +888,36 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                     ))}
                   </View>
                 )}
+
+                {/* Pagination: Load More older notifications */}
+                {currentPage < totalPages && (
+                  <TouchableOpacity
+                    style={[
+                      styles.loadMoreButton,
+                      isLoadingMore && styles.loadMoreButtonDisabled,
+                    ]}
+                    onPress={() => {
+                      if (!isLoadingMore) {
+                        void loadNotifications({
+                          page: currentPage + 1,
+                          append: true,
+                        });
+                      }
+                    }}
+                    disabled={isLoadingMore}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Load more notifications"
+                  >
+                    {isLoadingMore ? (
+                      <ActivityIndicator size="small" color="#1E3F29" />
+                    ) : (
+                      <Text style={styles.loadMoreButtonText}>
+                        Load older notifications
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                )}
               </View>
             )}
           </View>
@@ -973,5 +1109,24 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     marginBottom: 8,
     marginLeft: 4,
+  },
+  loadMoreButton: {
+    marginTop: 8,
+    marginBottom: 4,
+    backgroundColor: '#CFEAD6',
+    borderWidth: 1,
+    borderColor: '#748C78',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadMoreButtonDisabled: {
+    opacity: 0.65,
+  },
+  loadMoreButtonText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: '#1E3F29',
   },
 });
