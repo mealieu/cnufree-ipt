@@ -13,26 +13,15 @@ import {
   DailyCalendarProps,
   ScheduleColorVariant,
 } from '../../types/sharedSchedule';
-import { formatDateKey, getLocalTodayDate } from '../../utils/sharedScheduleUtils';
+import {
+  buildTimelineHours,
+  formatDateKey,
+  getLocalTodayDate,
+} from '../../utils/sharedScheduleUtils';
 
 const HOUR_HEIGHT = 58;
-const START_HOUR = 8.0;
-const END_HOUR = 18.0;
-const TOTAL_HOURS = END_HOUR - START_HOUR; // 10 hours
-
-const TIMELINE_HOURS = [
-  { hour: 8, label: '8 AM' },
-  { hour: 9, label: '9 AM' },
-  { hour: 10, label: '10 AM' },
-  { hour: 11, label: '11 AM' },
-  { hour: 12, label: '12 PM' },
-  { hour: 13, label: '1 PM' },
-  { hour: 14, label: '2 PM' },
-  { hour: 15, label: '3 PM' },
-  { hour: 16, label: '4 PM' },
-  { hour: 17, label: '5 PM' },
-  { hour: 18, label: '6 PM' },
-];
+const DEFAULT_START_HOUR = 8.0;
+const DEFAULT_END_HOUR = 21.0;
 
 // Color palette styles for schedule tiles in the green color palette
 const GREEN_TILE_PALETTES: Record<
@@ -120,13 +109,49 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
     return nowTick.getHours() + nowTick.getMinutes() / 60;
   }, [nowTick]);
 
+  const { startHour, endHour, totalHours, timelineHours } = useMemo(() => {
+    let minStart = DEFAULT_START_HOUR;
+    let maxEnd = DEFAULT_END_HOUR;
+
+    friends.forEach((friend) => {
+      const schedule = friend.scheduleByDate[dateKey] || [];
+      schedule.forEach((item) => {
+        if (!item.isBusy) return;
+        if (Number.isFinite(item.startHour)) {
+          minStart = Math.min(minStart, Math.floor(item.startHour));
+        }
+        if (Number.isFinite(item.endHour)) {
+          maxEnd = Math.max(maxEnd, Math.ceil(item.endHour));
+        }
+      });
+    });
+
+    overlappingWindows.forEach((win) => {
+      if (Number.isFinite(win.startHour)) {
+        minStart = Math.min(minStart, Math.floor(win.startHour));
+      }
+      if (Number.isFinite(win.endHour)) {
+        maxEnd = Math.max(maxEnd, Math.ceil(win.endHour));
+      }
+    });
+
+    const resolvedStart = Math.max(0, minStart);
+    const resolvedEnd = Math.min(24, maxEnd);
+    return {
+      startHour: resolvedStart,
+      endHour: resolvedEnd,
+      totalHours: resolvedEnd - resolvedStart,
+      timelineHours: buildTimelineHours(resolvedStart, resolvedEnd),
+    };
+  }, [friends, dateKey, overlappingWindows]);
+
   const shouldShowCurrentTimeLine =
     showCurrentTimeIndicator &&
     isTodaySelected &&
-    currentTimeHour >= START_HOUR &&
-    currentTimeHour <= END_HOUR;
+    currentTimeHour >= startHour &&
+    currentTimeHour <= endHour;
 
-  const currentTimeTop = (currentTimeHour - START_HOUR) * HOUR_HEIGHT;
+  const currentTimeTop = (currentTimeHour - startHour) * HOUR_HEIGHT;
 
   // Separate all-free windows vs partial free windows
   const allFreeWindows = useMemo(
@@ -156,11 +181,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
       return (
         acc +
         schedule.filter(
-          (s) => s.isBusy && s.endHour > START_HOUR && s.startHour < END_HOUR
+          (s) => s.isBusy && s.endHour > startHour && s.startHour < endHour
         ).length
       );
     }, 0);
-  }, [friends, dateKey]);
+  }, [friends, dateKey, startHour, endHour]);
 
   const needsHorizontalScroll = friends.length > 3;
   const scrollableContentMinWidth = needsHorizontalScroll
@@ -219,11 +244,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
       ) : (
         /* ================= 3. TIMELINE & CALENDAR GRID ================= */
         <View style={styles.timelineGridWrapper}>
-          {/* Left Column: Spacer for Friend Headers + Vertical Time Axis (8 AM - 6 PM) */}
+          {/* Left Column: Spacer for Friend Headers + Vertical Time Axis */}
           <View style={styles.timeAxisColumn}>
             <View style={{ height: 60 }} />
-            <View style={{ position: 'relative', height: TOTAL_HOURS * HOUR_HEIGHT }}>
-              {TIMELINE_HOURS.map((item, index) => (
+            <View style={{ position: 'relative', height: totalHours * HOUR_HEIGHT }}>
+              {timelineHours.map((item, index) => (
                 <View
                   key={item.hour}
                   style={[
@@ -336,11 +361,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
               <View
                 style={[
                   styles.gridContentArea,
-                  { height: TOTAL_HOURS * HOUR_HEIGHT },
+                  { height: totalHours * HOUR_HEIGHT },
                 ]}
               >
             {/* Horizontal Hour Grid Lines */}
-            {TIMELINE_HOURS.map((item, index) => (
+            {timelineHours.map((item, index) => (
               <View
                 key={`grid-${item.hour}`}
                 style={[styles.gridLine, { top: index * HOUR_HEIGHT }]}
@@ -350,10 +375,10 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
             {/* Overlapping All-Free Bands (SS-04 Visual Indicators) */}
             {highlightFreeWindows &&
               allFreeWindows.map((fw) => {
-                const clampedStart = Math.max(START_HOUR, fw.startHour);
-                const clampedEnd = Math.min(END_HOUR, fw.endHour);
+                const clampedStart = Math.max(startHour, fw.startHour);
+                const clampedEnd = Math.min(endHour, fw.endHour);
                 if (clampedEnd <= clampedStart) return null;
-                const top = (clampedStart - START_HOUR) * HOUR_HEIGHT;
+                const top = (clampedStart - startHour) * HOUR_HEIGHT;
                 const height = (clampedEnd - clampedStart) * HOUR_HEIGHT;
                 const isSelected = selectedWindowId === fw.id;
 
@@ -401,11 +426,11 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
             {/* Partial Free Pills (e.g. "3 of 4") (SS-04 Visual Indicators) */}
             {highlightFreeWindows &&
               partialWindows.map((pfw) => {
-                if (pfw.endHour <= START_HOUR || pfw.startHour >= END_HOUR) {
+                if (pfw.endHour <= startHour || pfw.startHour >= endHour) {
                   return null;
                 }
-                const clampedStart = Math.max(START_HOUR, pfw.startHour);
-                const top = (clampedStart - START_HOUR) * HOUR_HEIGHT + 4;
+                const clampedStart = Math.max(startHour, pfw.startHour);
+                const top = (clampedStart - startHour) * HOUR_HEIGHT + 4;
                 const isSelected = selectedWindowId === pfw.id;
 
                 return (
@@ -529,16 +554,16 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                     ) : (
                       schedule.map((item) => {
                         if (!item.isBusy) return null;
-                        if (item.endHour <= START_HOUR || item.startHour >= END_HOUR) {
+                        if (item.endHour <= startHour || item.startHour >= endHour) {
                           return null;
                         }
 
-                        const clampedStart = Math.max(START_HOUR, item.startHour);
-                        const clampedEnd = Math.min(END_HOUR, item.endHour);
+                        const clampedStart = Math.max(startHour, item.startHour);
+                        const clampedEnd = Math.min(endHour, item.endHour);
                         const duration = Math.max(0.5, clampedEnd - clampedStart);
 
                         const blockTop =
-                          (clampedStart - START_HOUR) * HOUR_HEIGHT + 2;
+                          (clampedStart - startHour) * HOUR_HEIGHT + 2;
                         const blockHeight = duration * HOUR_HEIGHT - 4;
 
                         const isItemPrivate =
@@ -667,7 +692,6 @@ const styles = StyleSheet.create({
     width: 44, // Matches timeAxisColumn width
   },
   friendHeadersContainer: {
-    flex: 1,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
@@ -730,7 +754,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
   },
   gridContentArea: {
-    flex: 1,
     position: 'relative',
   },
   gridLine: {

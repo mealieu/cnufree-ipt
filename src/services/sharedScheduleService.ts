@@ -363,7 +363,7 @@ export async function fetchSharedScheduleData(options: {
       mode
     )}&date=${encodeURIComponent(dateKey)}&groupId=${encodeURIComponent(
       targetGroupId
-    )}&includeMe=false&startHour=8&endHour=18&timezone=${encodeURIComponent(
+    )}&includeMe=false&startHour=8&endHour=21&timezone=${encodeURIComponent(
       timezone
     )}`;
 

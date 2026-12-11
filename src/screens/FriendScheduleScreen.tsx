@@ -19,9 +19,11 @@ import {
   SharedCalendarFriend,
 } from '../types/sharedSchedule';
 import {
+  buildTimelineHours,
   getLocalTodayDate,
   formatDateKey,
   getChronologicalScheduleForDay,
+  getFriendScheduleForDateKey,
   getWeekDaysForDate,
   formatWeekNavigationRange,
 } from '../utils/sharedScheduleUtils';
@@ -47,23 +49,8 @@ export interface FriendScheduleScreenProps {
 }
 
 const HOUR_HEIGHT = 58;
-const START_HOUR = 8.0;
-const END_HOUR = 18.0;
-const TOTAL_HOURS = END_HOUR - START_HOUR; // 10 hours
-
-const TIMELINE_HOURS = [
-  { hour: 8, label: '8 AM' },
-  { hour: 9, label: '9 AM' },
-  { hour: 10, label: '10 AM' },
-  { hour: 11, label: '11 AM' },
-  { hour: 12, label: '12 PM' },
-  { hour: 13, label: '1 PM' },
-  { hour: 14, label: '2 PM' },
-  { hour: 15, label: '3 PM' },
-  { hour: 16, label: '4 PM' },
-  { hour: 17, label: '5 PM' },
-  { hour: 18, label: '6 PM' },
-];
+const DEFAULT_START_HOUR = 8.0;
+const DEFAULT_END_HOUR = 21.0;
 
 function formatHeaderDateTitle(date: Date): string {
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -412,6 +399,39 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
       : `${weekRange.sub}`
     : formatHeaderDateSubtitle(selectedDate);
 
+  const { startHour, endHour, totalHours, timelineHours } = useMemo(() => {
+    let minStart = DEFAULT_START_HOUR;
+    let maxEnd = DEFAULT_END_HOUR;
+
+    if (activeFriend) {
+      const targetKeys = isWeekView
+        ? weekDays.map((d) => d.dateKey)
+        : [dateKey];
+
+      targetKeys.forEach((key) => {
+        const items = getFriendScheduleForDateKey(activeFriend, key);
+        items.forEach((item) => {
+          if (!item.isBusy) return;
+          if (Number.isFinite(item.startHour)) {
+            minStart = Math.min(minStart, Math.floor(item.startHour));
+          }
+          if (Number.isFinite(item.endHour)) {
+            maxEnd = Math.max(maxEnd, Math.ceil(item.endHour));
+          }
+        });
+      });
+    }
+
+    const resolvedStart = Math.max(0, minStart);
+    const resolvedEnd = Math.min(24, maxEnd);
+    return {
+      startHour: resolvedStart,
+      endHour: resolvedEnd,
+      totalHours: resolvedEnd - resolvedStart,
+      timelineHours: buildTimelineHours(resolvedStart, resolvedEnd),
+    };
+  }, [activeFriend, isWeekView, weekDays, dateKey]);
+
   // Helper to fetch schedule slots for any date and friend from live state
   const getSlotsForDate = useCallback(
     (targetDate: Date): ChronologicalScheduleSlot[] => {
@@ -419,9 +439,14 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
       if (!activeFriend) {
         return [];
       }
-      return getChronologicalScheduleForDay(activeFriend, targetDateKey);
+      return getChronologicalScheduleForDay(
+        activeFriend,
+        targetDateKey,
+        startHour,
+        endHour
+      );
     },
-    [activeFriend]
+    [activeFriend, startHour, endHour]
   );
 
   const chronologicalSlots = useMemo(
@@ -1079,10 +1104,10 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                   <View
                     style={[
                       styles.weekTimeAxisItemsContainer,
-                      { height: TOTAL_HOURS * HOUR_HEIGHT },
+                      { height: totalHours * HOUR_HEIGHT },
                     ]}
                   >
-                    {TIMELINE_HOURS.map((item, index) => (
+                    {timelineHours.map((item, index) => (
                       <View
                         key={item.hour}
                         style={[
@@ -1145,7 +1170,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                           <View
                             style={[
                               styles.weekDayGridContent,
-                              { height: TOTAL_HOURS * HOUR_HEIGHT },
+                              { height: totalHours * HOUR_HEIGHT },
                             ]}
                           >
                             {/* Sibling background tap target to open day view (avoids nested touchables on web) */}
@@ -1162,7 +1187,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                               accessibilityLabel={`Open ${day.dayShort} ${day.dayNumber} schedule`}
                             />
                             {/* Hour grid lines */}
-                            {TIMELINE_HOURS.map((item, index) => (
+                            {timelineHours.map((item, index) => (
                               <View
                                 key={`grid-${day.dateKey}-${item.hour}`}
                                 style={[
@@ -1175,11 +1200,11 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                             {/* Chronological blocks for this day */}
                             {daySlots.map((item) => {
                               const clampedStart = Math.max(
-                                START_HOUR,
+                                startHour,
                                 item.startHour
                               );
                               const clampedEnd = Math.min(
-                                END_HOUR,
+                                endHour,
                                 item.endHour
                               );
                               const duration = Math.max(
@@ -1187,7 +1212,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                                 clampedEnd - clampedStart
                               );
                               const blockTop =
-                                (clampedStart - START_HOUR) * HOUR_HEIGHT + 2;
+                                (clampedStart - startHour) * HOUR_HEIGHT + 2;
                               const blockHeight =
                                 duration * HOUR_HEIGHT - 4;
 
@@ -1351,7 +1376,7 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
             <View style={styles.timelineBox}>
               {/* Left Column: Vertical Time Axis */}
               <View style={styles.timeAxisColumn}>
-                {TIMELINE_HOURS.map((item, index) => (
+                {timelineHours.map((item, index) => (
                   <View
                     key={item.hour}
                     style={[
@@ -1368,10 +1393,10 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
               <View
                 style={[
                   styles.scheduleGridArea,
-                  { height: TOTAL_HOURS * HOUR_HEIGHT },
+                  { height: totalHours * HOUR_HEIGHT },
                 ]}
               >
-                {TIMELINE_HOURS.map((item, index) => (
+                {timelineHours.map((item, index) => (
                   <View
                     key={`line-${item.hour}`}
                     style={[styles.gridLine, { top: index * HOUR_HEIGHT }]}
@@ -1379,11 +1404,11 @@ export const FriendScheduleScreen: React.FC<FriendScheduleScreenProps> = ({
                 ))}
 
                 {chronologicalSlots.map((item) => {
-                  const clampedStart = Math.max(START_HOUR, item.startHour);
-                  const clampedEnd = Math.min(END_HOUR, item.endHour);
+                  const clampedStart = Math.max(startHour, item.startHour);
+                  const clampedEnd = Math.min(endHour, item.endHour);
                   const duration = Math.max(0.5, clampedEnd - clampedStart);
                   const blockTop =
-                    (clampedStart - START_HOUR) * HOUR_HEIGHT + 2;
+                    (clampedStart - startHour) * HOUR_HEIGHT + 2;
                   const blockHeight = duration * HOUR_HEIGHT - 4;
 
                   if (item.isBusy) {

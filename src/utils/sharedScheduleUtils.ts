@@ -445,15 +445,33 @@ export function calculateWeeklyAvailabilityRows(
   };
 }
 
+export function buildTimelineHours(
+  startHour: number,
+  endHour: number
+): Array<{ hour: number; label: string }> {
+  const safeStart = Math.max(0, Math.floor(startHour));
+  const safeEnd = Math.min(24, Math.ceil(endHour));
+  const hours: Array<{ hour: number; label: string }> = [];
+
+  for (let h = safeStart; h <= safeEnd; h++) {
+    const normalized = h % 24;
+    const suffix = normalized >= 12 ? 'PM' : 'AM';
+    const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+    hours.push({ hour: h, label: `${hour12} ${suffix}` });
+  }
+
+  return hours;
+}
+
 /**
- * Returns an 8 AM - 6 PM chronological breakdown of busy classes and free intervals.
+ * Returns an 8 AM - 9 PM (or custom bound) chronological breakdown of busy classes and free intervals.
  * Returns [] when schedule data is missing, unavailable, or non-viewable.
  */
 export function getChronologicalScheduleForDay(
   friend: SharedCalendarFriend,
   dateKey: string,
   startBound = 8.0,
-  endBound = 18.0
+  endBound = 21.0
 ): ChronologicalScheduleSlot[] {
   if (!isFriendComputable(friend)) {
     return [];
