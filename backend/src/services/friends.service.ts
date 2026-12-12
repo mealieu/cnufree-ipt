@@ -1594,6 +1594,19 @@ export class FriendsService {
       targetUserId
     );
 
+    // 5. Delete existing notifications from the blocked user for the caller (notifications_delete_own RLS)
+    const { error: notifDelErr } = await client
+      .from('notifications')
+      .delete()
+      .eq('user_id', currentUserId)
+      .eq('actor_id', targetUserId);
+
+    if (notifDelErr) {
+      console.warn(
+        `[FriendsService] Non-critical error cleaning up blocked user notifications: ${notifDelErr.message}`
+      );
+    }
+
     const displayName =
       targetProfile.full_name ||
       `${targetProfile.first_name} ${targetProfile.last_name}`.trim() ||

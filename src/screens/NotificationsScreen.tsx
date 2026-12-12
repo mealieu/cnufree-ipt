@@ -39,6 +39,7 @@ import {
 import { notificationsService } from '../services/notificationsService';
 import { NotificationCard } from '../components/notifications/NotificationCard';
 import { NotificationStateView } from '../components/notifications/NotificationStateView';
+import { ConfirmDialogModal } from '../components/notifications/ConfirmDialogModal';
 import { FeedbackToast } from '../components/notifications/FeedbackToast';
 import { ValidationErrorBanner } from '../components/notifications/ValidationErrorBanner';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
@@ -89,6 +90,19 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   const [validationErrors, setValidationErrors] = useState<
     ValidationErrorItem[]
   >([]);
+
+  // 8. Block User Confirmation Dialog State
+  const [blockDialogState, setBlockDialogState] = useState<{
+    visible: boolean;
+    targetNotification: NotificationItem | null;
+    isSubmitting: boolean;
+    errorMessage: string | null;
+  }>({
+    visible: false,
+    targetNotification: null,
+    isSubmitting: false,
+    errorMessage: null,
+  });
 
   // Timers and request refs for clean resource management
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -539,6 +553,68 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
     ]
   );
 
+  // Open "Block this user?" confirmation modal directly when tapping the three-dots button
+  const handleOpenBlockDialog = useCallback((target: NotificationItem) => {
+    setBlockDialogState({
+      visible: true,
+      targetNotification: target,
+      isSubmitting: false,
+      errorMessage: null,
+    });
+  }, []);
+
+  // Confirm blocking the sender via POST /api/friends/block/:userId
+  const handleConfirmBlockUser = useCallback(async () => {
+    const target = blockDialogState.targetNotification;
+    if (!target?.actorId || blockDialogState.isSubmitting) {
+      return;
+    }
+
+    setBlockDialogState((prev) => ({
+      ...prev,
+      isSubmitting: true,
+      errorMessage: null,
+    }));
+
+    try {
+      await notificationsService.blockUser(target.actorId);
+      if (!isMountedRef.current) return;
+
+      setNotifications((prev) => {
+        const next = prev.filter((n) => n.actorId !== target.actorId);
+        if (next.length === 0) {
+          setScreenStatus('empty');
+        }
+        return next;
+      });
+      setBlockDialogState({
+        visible: false,
+        targetNotification: null,
+        isSubmitting: false,
+        errorMessage: null,
+      });
+
+      void loadNotifications({
+        silent: true,
+        filterOverride: filterModeRef.current,
+        page: 1,
+      });
+
+      showToast({
+        variant: 'success',
+        title: 'User blocked',
+        message: `${target.actorName} can no longer view your schedule or send requests.`,
+      });
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      setBlockDialogState((prev) => ({
+        ...prev,
+        isSubmitting: false,
+        errorMessage: err?.message || 'Failed to block user. Please try again.',
+      }));
+    }
+  }, [blockDialogState, loadNotifications, showToast]);
+
   // Retry handler from Error state (re-fetches live notifications from API)
   const handleRetryLoading = useCallback(() => {
     void loadNotifications({ showSuccessToast: true });
@@ -854,6 +930,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                         notification={item}
                         onPress={handlePressNotification}
                         onToggleRead={handleToggleRead}
+                        onBlockUser={handleOpenBlockDialog}
                       />
                     ))}
                   </View>
@@ -869,6 +946,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                         notification={item}
                         onPress={handlePressNotification}
                         onToggleRead={handleToggleRead}
+                        onBlockUser={handleOpenBlockDialog}
                       />
                     ))}
                   </View>
@@ -884,6 +962,7 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
                         notification={item}
                         onPress={handlePressNotification}
                         onToggleRead={handleToggleRead}
+                        onBlockUser={handleOpenBlockDialog}
                       />
                     ))}
                   </View>
@@ -924,7 +1003,41 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
         </View>
       </ScrollView>
 
-      {/* ================= 5. REUSABLE FLOATING SUCCESS / FEEDBACK TOAST (NS-03 / UI-57) ================= */}
+      {/* ================= 5. BLOCK USER CONFIRMATION DIALOG (UI-57) ================= */}
+      <ConfirmDialogModal
+        visible={blockDialogState.visible}
+        title="Block this user?"
+        description="They won't be able to see your schedule or send you friend requests."
+        confirmLabel="Block"
+        cancelLabel="Cancel"
+        userPreview={
+          blockDialogState.targetNotification
+            ? {
+                name: blockDialogState.targetNotification.actorName,
+                username: blockDialogState.targetNotification.actorUsername,
+                mutualFriendsCount:
+                  blockDialogState.targetNotification.mutualFriendsCount,
+                initials: blockDialogState.targetNotification.actorInitials,
+                avatarUrl: blockDialogState.targetNotification.actorAvatarUrl,
+              }
+            : undefined
+        }
+        isSubmitting={blockDialogState.isSubmitting}
+        errorMessage={blockDialogState.errorMessage}
+        onConfirm={handleConfirmBlockUser}
+        onCancel={() => {
+          if (!blockDialogState.isSubmitting) {
+            setBlockDialogState({
+              visible: false,
+              targetNotification: null,
+              isSubmitting: false,
+              errorMessage: null,
+            });
+          }
+        }}
+      />
+
+      {/* ================= 6. REUSABLE FLOATING SUCCESS / FEEDBACK TOAST (NS-03 / UI-57) ================= */}
       <FeedbackToast
         toast={activeToast}
         onDismiss={() => setActiveToast(null)}

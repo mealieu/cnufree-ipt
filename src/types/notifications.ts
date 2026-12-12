@@ -85,6 +85,7 @@ export interface ConfirmDialogConfig {
   cancelLabel?: string;
   userPreview?: DialogUserPreview;
   isSubmitting?: boolean;
+  errorMessage?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }

@@ -395,4 +395,13 @@ export const notificationsService = {
     );
     return { updatedCount: data.updatedCount ?? 0 };
   },
+
+  /**
+   * POST /api/friends/block/:userId
+   */
+  async blockUser(userId: string): Promise<void> {
+    await requestJson(`/friends/block/${encodeURIComponent(userId)}`, {
+      method: 'POST',
+    });
+  },
 };

@@ -17,6 +17,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
   notification,
   onPress,
   onToggleRead,
+  onBlockUser,
 }) => {
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -118,8 +119,24 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
             </View>
           </View>
 
-          {/* Right Chevron Column */}
+          {/* Right Actions Column (Three-Dots + Chevron) */}
           <View style={styles.rightColumn}>
+            {onBlockUser && Boolean(notification.actorId) && (
+              <TouchableOpacity
+                style={styles.moreButton}
+                onPress={() => onBlockUser(notification)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Block ${notification.actorName}`}
+              >
+                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 6.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM12 20.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"
+                    fill="#344738"
+                  />
+                </Svg>
+              </TouchableOpacity>
+            )}
             <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
               <Path
                 d="M9 18L15 12L9 6"
@@ -288,10 +305,17 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   rightColumn: {
-    width: 22,
+    width: 28,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
     paddingTop: 6,
+  },
+  moreButton: {
+    padding: 3,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   unreadDotTouch: {
     position: 'absolute',

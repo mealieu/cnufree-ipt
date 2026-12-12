@@ -22,6 +22,7 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
   cancelLabel = 'Cancel',
   userPreview,
   isSubmitting = false,
+  errorMessage = null,
   onConfirm,
   onCancel,
 }) => {
@@ -103,6 +104,16 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
             )}
 
             <Text style={styles.descriptionText}>{description}</Text>
+
+            {!!errorMessage && (
+              <View
+                style={styles.errorBox}
+                accessibilityRole="alert"
+                accessibilityLabel={errorMessage}
+              >
+                <Text style={styles.errorBoxText}>{errorMessage}</Text>
+              </View>
+            )}
           </View>
 
           {/* Horizontal Divider */}
@@ -255,6 +266,21 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#101B12',
     lineHeight: 19,
+  },
+  errorBox: {
+    marginTop: 12,
+    backgroundColor: '#FCE8E6',
+    borderWidth: 1,
+    borderColor: '#C97B74',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+  },
+  errorBoxText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: '#7A2020',
+    lineHeight: 17,
   },
   divider: {
     height: 1,
