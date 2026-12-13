@@ -18,7 +18,7 @@ import { FriendAvailability } from '../../types/dashboard';
 import { TabId } from '../../types/navigation';
 import { BottomNavBar } from '../navigation/BottomNavBar';
 import { COLORS } from '../../constants/colors';
-import { styles } from './ConnectedFriendsList.styles';
+import { styles } from '../../styles/ConnectedFriendsList.styles';
 
 export interface ConnectedFriendsListProps {
   friends?: (ConnectedFriend | FriendAvailability)[];

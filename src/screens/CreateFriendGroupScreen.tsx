@@ -15,7 +15,7 @@ import { ConnectedFriend, FriendGroupItem } from '../types/friends';
 import { FriendAvailability, FriendGroupOption } from '../types/dashboard';
 import { TabId } from '../types/navigation';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
-import { styles } from './CreateFriendGroupScreen.styles';
+import { styles } from '../styles/CreateFriendGroupScreen.styles';
 
 export interface CreateFriendGroupScreenProps {
   onBack?: () => void;

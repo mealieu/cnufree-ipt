@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { FriendAvailability } from '../../types/dashboard';
 import { FriendAvailabilityCard } from './FriendAvailabilityCard';
-import { styles } from './FriendAvailabilitySection.styles';
+import { styles } from '../../styles/FriendAvailabilitySection.styles';
 
 export interface FriendAvailabilitySectionProps {
   freeFriends: FriendAvailability[];

@@ -11,7 +11,7 @@ import {
   Share,
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { styles } from './ProfileModals.styles';
+import { styles } from '../../styles/ProfileModals.styles';
 import {
   SharedLinkPermission,
   SharedLinkExpiration,

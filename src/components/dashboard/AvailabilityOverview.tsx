@@ -3,7 +3,7 @@ import { View, Text, ActivityIndicator } from 'react-native';
 import { FriendAvailability } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
 import { isFriendScheduleRestricted } from '../../services/dashboardService';
-import { styles } from './AvailabilityOverview.styles';
+import { styles } from '../../styles/AvailabilityOverview.styles';
 
 export interface AvailabilityOverviewProps {
   friends?: FriendAvailability[];

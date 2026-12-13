@@ -8,7 +8,7 @@ import {
   TextInput,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { styles } from './ProfileModals.styles';
+import { styles } from '../../styles/ProfileModals.styles';
 import { UsersGroupIcon } from './ProfileIcons';
 import {
   VisibilityOption,

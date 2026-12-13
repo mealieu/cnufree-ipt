@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
-import { styles } from './ProfileComponents.styles';
+import { styles } from '../../styles/ProfileComponents.styles';
 import {
   PencilIcon,
   CalendarIcon,

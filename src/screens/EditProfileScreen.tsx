@@ -9,7 +9,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { styles } from './EditProfileScreen.styles';
+import { styles } from '../styles/EditProfileScreen.styles';
 import { UserProfileData, ProfileValidationErrors } from '../types/profile';
 import { profileService, validateProfileInput } from '../services/profileService';
 

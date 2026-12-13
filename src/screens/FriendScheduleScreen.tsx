@@ -37,7 +37,7 @@ import {
 } from '../services/dashboardService';
 import { BottomNavBar } from '../components/navigation/BottomNavBar';
 import { TabId } from '../types/navigation';
-import { styles } from './FriendScheduleScreen.styles';
+import { styles } from '../styles/FriendScheduleScreen.styles';
 
 export interface FriendScheduleScreenProps {
   friend?: FriendAvailability | SharedCalendarFriend | null;

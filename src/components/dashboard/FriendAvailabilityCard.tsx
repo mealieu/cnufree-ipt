@@ -12,7 +12,7 @@ import {
   formatStandardTime,
   normalizeEmbeddedTimes,
 } from '../../utils/dashboardTime';
-import { styles } from './FriendAvailabilityCard.styles';
+import { styles } from '../../styles/FriendAvailabilityCard.styles';
 
 export interface FriendAvailabilityCardProps {
   friend: FriendAvailability;

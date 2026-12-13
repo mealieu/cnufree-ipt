@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
-import { styles } from './ProfileComponents.styles';
+import { styles } from '../../styles/ProfileComponents.styles';
 
 interface LogoutConfirmModalProps {
   visible: boolean;

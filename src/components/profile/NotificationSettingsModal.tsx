@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
 } from 'react-native';
-import { styles } from './ProfileModals.styles';
+import { styles } from '../../styles/ProfileModals.styles';
 import { NotificationPreferences } from '../../types/profile';
 
 export type { NotificationPreferences };

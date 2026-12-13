@@ -6,7 +6,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { FriendGroupId, FriendGroupOption } from '../../types/dashboard';
-import { styles } from './FriendGroupFilter.styles';
+import { styles } from '../../styles/FriendGroupFilter.styles';
 
 export interface FriendGroupFilterProps {
   groups?: FriendGroupOption[];

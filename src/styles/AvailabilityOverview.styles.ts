@@ -1,6 +1,6 @@
 import { StyleSheet } from 'react-native';
-import { COLORS } from '../../constants/colors';
-import { FONTS } from '../../constants/typography';
+import { COLORS } from '../constants/colors';
+import { FONTS } from '../constants/typography';
 
 export const styles = StyleSheet.create({
   wrapper: {

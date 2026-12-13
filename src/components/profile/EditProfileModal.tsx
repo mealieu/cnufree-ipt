@@ -10,7 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { styles } from './ProfileModals.styles';
+import { styles } from '../../styles/ProfileModals.styles';
 import { UserProfileData, ProfileValidationErrors } from '../../types/profile';
 import {
   profileService,

@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { styles } from './ProfileScreen.styles';
+import { styles } from '../styles/ProfileScreen.styles';
 import { TabId } from '../types/navigation';
 import { UserProfileData, SettingItemConfig } from '../types/profile';
 import { ScheduleEntryFormData } from '../types/personalSchedule';

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { ConnectedFriend, FriendGroupItem } from '../../types/friends';
 import { FriendAvailability, FriendGroupOption } from '../../types/dashboard';
-import { styles } from './CreateFriendGroupModal.styles';
+import { styles } from '../../styles/CreateFriendGroupModal.styles';
 
 export interface CreateFriendGroupModalProps {
   visible: boolean;
