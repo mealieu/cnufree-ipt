@@ -397,14 +397,10 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
     setSentRequests((prev) => prev.filter((r) => r.id !== requestId));
   }, []);
 
-  // Handlers for Acceptance and Decline state updates (persisted via /api/friends/requests/:id/*)
+  // Handlers for Acceptance and Decline optimistic state updates (persisted via /api/friends/requests/:id/*)
   const handleAcceptFriendRequest = useCallback(
     (requestId: string, newConnectedFriend?: ConnectedFriend) => {
-      setReceivedRequests((prev) =>
-        prev.map((r) =>
-          r.id === requestId ? { ...r, status: 'accepted' as const } : r
-        )
-      );
+      setReceivedRequests((prev) => prev.filter((r) => r.id !== requestId));
       if (newConnectedFriend) {
         setConnectedFriends((prev) => {
           if (prev.some((f) => f.id === newConnectedFriend.id)) return prev;
@@ -414,21 +410,38 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
           `Connected with ${newConnectedFriend.name}! They now appear in your Connected Friends.`
         );
       }
-      loadFriendsData({ isRefresh: false });
     },
-    [loadFriendsData]
+    []
   );
 
-  const handleDeclineFriendRequest = useCallback(
-    (requestId: string) => {
-      setReceivedRequests((prev) =>
-        prev.map((r) =>
-          r.id === requestId ? { ...r, status: 'declined' as const } : r
-        )
-      );
-      loadFriendsData({ isRefresh: false });
+  const handleDeclineFriendRequest = useCallback((requestId: string) => {
+    setReceivedRequests((prev) => prev.filter((r) => r.id !== requestId));
+  }, []);
+
+  const handleRollbackFriendRequest = useCallback(
+    (
+      request: FriendRequestItem,
+      originalIndex: number,
+      optimisticFriend?: ConnectedFriend
+    ) => {
+      setReceivedRequests((prev) => {
+        if (prev.some((r) => r.id === request.id)) return prev;
+        const next = [...prev];
+        const insertAt =
+          originalIndex >= 0 && originalIndex <= next.length
+            ? originalIndex
+            : 0;
+        next.splice(insertAt, 0, request);
+        return next;
+      });
+      if (optimisticFriend) {
+        setConnectedFriends((prev) =>
+          prev.filter((f) => f.id !== optimisticFriend.id)
+        );
+      }
+      setFeedbackBanner(null);
     },
-    [loadFriendsData]
+    []
   );
 
   const handleUndoFriendRequest = useCallback(
@@ -565,6 +578,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({
         notificationBadgeCount={notificationBadgeCount}
         onAcceptRequest={handleAcceptFriendRequest}
         onDeclineRequest={handleDeclineFriendRequest}
+        onRollbackRequest={handleRollbackFriendRequest}
         onCancelSentRequest={handleCancelSentRequest}
         onUndoRequest={handleUndoFriendRequest}
         onViewFriendSchedule={(friendSchedule) => {

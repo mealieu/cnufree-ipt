@@ -72,6 +72,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
   notificationBadgeCount = 0,
   onAcceptRequest,
   onDeclineRequest,
+  onRollbackRequest,
   onUndoRequest,
   onCancelSentRequest,
   onSwitchToSent,
@@ -127,6 +128,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
 
   const isMountedRef = useRef<boolean>(true);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const inFlightRequestIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (requests !== undefined) {
@@ -228,6 +230,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
 
   // 1. Trigger Acceptance Confirmation Modal (FS-05)
   const handlePromptAccept = useCallback((targetRequest: FriendRequestItem) => {
+    if (inFlightRequestIdsRef.current.has(targetRequest.id)) return;
     setConfirmModalConfig({
       visible: true,
       type: 'accept',
@@ -237,6 +240,7 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
 
   // 2. Trigger Decline Confirmation Modal (FS-05)
   const handlePromptDecline = useCallback((targetRequest: FriendRequestItem) => {
+    if (inFlightRequestIdsRef.current.has(targetRequest.id)) return;
     setConfirmModalConfig({
       visible: true,
       type: 'decline',
@@ -244,75 +248,93 @@ export const ReceivedFriendRequestsScreen: React.FC<ReceivedFriendRequestsScreen
     });
   }, []);
 
-  // 3. Confirm Submission Handler persisted to backend APIs (/api/friends/requests/:id/accept|decline)
+  // 3. Confirm Submission Handler — optimistic instant removal with rollback on API failure
   const handleConfirmAction = useCallback(
     async (targetRequest: FriendRequestItem) => {
-      if (isSubmittingAction) return;
+      if (inFlightRequestIdsRef.current.has(targetRequest.id)) return;
       const isAccept = confirmModalConfig.type === 'accept';
-      setIsSubmittingAction(true);
+
+      // Snapshot original position & item for rollback on failure
+      const originalIndex = requestsList.findIndex(
+        (r) => r.id === targetRequest.id
+      );
+      const snapshotRequest =
+        originalIndex >= 0 ? requestsList[originalIndex] : targetRequest;
+      const optimisticFriend = isAccept
+        ? buildConnectedFriendFromAcceptedRequest(targetRequest)
+        : undefined;
+
+      inFlightRequestIdsRef.current.add(targetRequest.id);
       setLoadError(null);
+
+      // Close modal & update UI instantaneously (no blocking spinner)
+      setConfirmModalConfig({
+        visible: false,
+        type: 'accept',
+        request: null,
+      });
+      setRequestsList((prev) => prev.filter((r) => r.id !== targetRequest.id));
+
+      if (isAccept) {
+        setSubmissionFeedback({
+          message: `${targetRequest.name} is now your connected friend! You can both view each other's schedules.`,
+          type: 'success',
+          requestId: targetRequest.id,
+          newFriend: optimisticFriend,
+        });
+        onAcceptRequest?.(targetRequest.id, optimisticFriend);
+      } else {
+        setSubmissionFeedback({
+          message: `Declined friend request from ${targetRequest.name}.`,
+          type: 'info',
+          requestId: targetRequest.id,
+        });
+        onDeclineRequest?.(targetRequest.id);
+      }
 
       try {
         if (isAccept) {
           await friendsService.acceptFriendRequest(targetRequest.id);
-          if (!isMountedRef.current) return;
-
-          setRequestsList((prev) =>
-            prev.map((r) =>
-              r.id === targetRequest.id
-                ? { ...r, status: 'accepted' as FriendRequestStatus }
-                : r
-            )
-          );
-
-          const newFriend = buildConnectedFriendFromAcceptedRequest(targetRequest);
-
-          setSubmissionFeedback({
-            message: `${targetRequest.name} is now your connected friend! You can both view each other's schedules.`,
-            type: 'success',
-            requestId: targetRequest.id,
-            newFriend,
-          });
-
-          onAcceptRequest?.(targetRequest.id, newFriend);
         } else {
           await friendsService.declineFriendRequest(targetRequest.id);
-          if (!isMountedRef.current) return;
-
-          setRequestsList((prev) =>
-            prev.map((r) =>
-              r.id === targetRequest.id
-                ? { ...r, status: 'declined' as FriendRequestStatus }
-                : r
-            )
-          );
-
-          setSubmissionFeedback({
-            message: `Declined friend request from ${targetRequest.name}.`,
-            type: 'info',
-            requestId: targetRequest.id,
-          });
-
-          onDeclineRequest?.(targetRequest.id);
         }
       } catch (err: any) {
         if (!isMountedRef.current) return;
+
+        // Rollback optimistic removal to original position
+        setRequestsList((prev) => {
+          if (prev.some((r) => r.id === snapshotRequest.id)) return prev;
+          const next = [...prev];
+          const insertAt =
+            originalIndex >= 0 && originalIndex <= next.length
+              ? originalIndex
+              : 0;
+          next.splice(insertAt, 0, snapshotRequest);
+          return next;
+        });
+        setSubmissionFeedback((prev) =>
+          prev?.requestId === targetRequest.id ? null : prev
+        );
+        onRollbackRequest?.(
+          snapshotRequest,
+          originalIndex >= 0 ? originalIndex : 0,
+          optimisticFriend
+        );
         setLoadError(
           err?.message ||
             `Failed to ${isAccept ? 'accept' : 'decline'} friend request. Please try again.`
         );
       } finally {
-        if (isMountedRef.current) {
-          setIsSubmittingAction(false);
-          setConfirmModalConfig({
-            visible: false,
-            type: 'accept',
-            request: null,
-          });
-        }
+        inFlightRequestIdsRef.current.delete(targetRequest.id);
       }
     },
-    [confirmModalConfig.type, isSubmittingAction, onAcceptRequest, onDeclineRequest]
+    [
+      confirmModalConfig.type,
+      onAcceptRequest,
+      onDeclineRequest,
+      onRollbackRequest,
+      requestsList,
+    ]
   );
 
   // 4. Cancel confirmation modal

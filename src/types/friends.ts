@@ -149,6 +149,11 @@ export interface ReceivedFriendRequestsScreenProps {
   notificationBadgeCount?: number;
   onAcceptRequest?: (requestId: string, newConnectedFriend?: ConnectedFriend) => void;
   onDeclineRequest?: (requestId: string) => void;
+  onRollbackRequest?: (
+    request: FriendRequestItem,
+    originalIndex: number,
+    optimisticFriend?: ConnectedFriend
+  ) => void;
   onCancelSentRequest?: (requestId: string) => void | Promise<void>;
   onUndoRequest?: (requestId: string) => void;
   onSwitchToSent?: () => void;
