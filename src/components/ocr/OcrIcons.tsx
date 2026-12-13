@@ -43,6 +43,47 @@ export const UploadCloudIcon: React.FC<IconProps> = ({
 );
 
 /**
+ * File-up icon displayed in the Import Schedule idle state before any upload begins
+ */
+export const FileUpIcon: React.FC<IconProps> = ({
+  color = '#121A14',
+  size = 72,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {/* Document outline with folded top-right corner */}
+    <Path
+      d="M14 2H6C4.89543 2 4 2.89543 4 4V20C4 21.1046 4.89543 22 6 22H18C19.1046 22 20 21.1046 20 20V8L14 2Z"
+      stroke={color}
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M14 2V8H20"
+      stroke={color}
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* Upward upload arrow */}
+    <Path
+      d="M12 18V12"
+      stroke={color}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M9.5 14.5L12 12L14.5 14.5"
+      stroke={color}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+/**
  * Radial 12-spoke animated spinner matching exact Figma PS-06 processing state
  */
 export const RadialSpokeSpinner: React.FC<{

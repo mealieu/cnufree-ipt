@@ -5,10 +5,11 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { COLORS } from '../../constants/colors';
 import { FONTS } from '../../constants/typography';
-import { UploadCloudIcon, RadialSpokeSpinner } from './OcrIcons';
+import { UploadCloudIcon, FileUpIcon, RadialSpokeSpinner } from './OcrIcons';
 import { PickedImageFile } from '../../services/scheduleService';
 
 const ALLOWED_IMAGE_MIME_TYPES = [
@@ -171,19 +172,24 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* ================= CENTER: 12-SPOKE RADIAL SPINNER (MATCH FIGMA PS-06) ================= */}
+      {/* ================= CENTER: FILE UPLOAD ICON (IDLE) / SPINNER (UPLOADING) ================= */}
       <View style={styles.centerSpinnerArea}>
-        <RadialSpokeSpinner size={78} color="#121A14" isProcessing={isProcessing} />
         {isProcessing ? (
-          <Text style={styles.processingText}>
-            {uploadedFileName
-              ? `Uploading & extracting ${uploadedFileName} with Gemini OCR...`
-              : 'Uploading & extracting schedule with Gemini OCR...'}
-          </Text>
+          <>
+            <RadialSpokeSpinner size={78} color="#121A14" isProcessing={true} />
+            <Text style={styles.processingText}>
+              {uploadedFileName
+                ? `Uploading & extracting ${uploadedFileName} with Gemini OCR...`
+                : 'Uploading & extracting schedule with Gemini OCR...'}
+            </Text>
+          </>
         ) : (
-          <Text style={styles.helperText}>
-            Upload a clear photo or screenshot of your timetable (JPEG, PNG, WebP, or HEIC, up to 10 MB).
-          </Text>
+          <>
+            <FileUpIcon size={72} color="#121A14" />
+            <Text style={styles.helperText}>
+              Upload a clear photo or screenshot of your timetable (JPEG, PNG, WebP, or HEIC, up to 10 MB).
+            </Text>
+          </>
         )}
 
         {validationError && (
@@ -205,10 +211,18 @@ export const OcrUploadSection: React.FC<OcrUploadSectionProps> = ({
           activeOpacity={0.85}
           disabled={isProcessing}
           accessibilityRole="button"
-          accessibilityLabel="Upload your Schedule from device"
+          accessibilityLabel={
+            isProcessing
+              ? 'Uploading and extracting schedule'
+              : 'Upload your Schedule from device'
+          }
         >
           <View style={styles.uploadButtonContent}>
-            <UploadCloudIcon size={22} color={COLORS.white} />
+            {isProcessing ? (
+              <ActivityIndicator size="small" color={COLORS.white} />
+            ) : (
+              <UploadCloudIcon size={22} color={COLORS.white} />
+            )}
             <Text style={styles.uploadButtonText}>
               {isProcessing ? 'Extracting Schedule...' : 'Upload your Schedule'}
             </Text>

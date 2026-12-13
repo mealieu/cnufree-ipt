@@ -67,29 +67,37 @@ export const OcrScheduleImportScreen: React.FC<OcrScheduleImportScreenProps> = (
     let isMounted = true;
 
     (async () => {
-      const result = await scheduleService.importTimetableImage(selectedFile);
+      try {
+        const result = await scheduleService.importTimetableImage(selectedFile);
 
-      if (!isMounted) return;
+        if (!isMounted) return;
 
-      if (!result.success || !result.isSchedule) {
+        if (!result.success || !result.isSchedule) {
+          setErrorMessage(
+            result.errorMessage ||
+              'The uploaded picture could not be verified as a class schedule. Please upload a clear photo of your Certificate of Registration (COR) or timetable.'
+          );
+          setCurrentStep('error');
+          return;
+        }
+
+        if (result.entries.length === 0) {
+          setErrorMessage(
+            'No class blocks could be detected in this timetable image. Please try a clearer, higher-resolution photo.'
+          );
+          setCurrentStep('error');
+          return;
+        }
+
+        setExtractedEntries(result.entries);
+        setCurrentStep('review');
+      } catch {
+        if (!isMounted) return;
         setErrorMessage(
-          result.errorMessage ||
-            'The uploaded picture could not be verified as a class schedule. Please upload a clear photo of your Certificate of Registration (COR) or timetable.'
+          'An unexpected error occurred while uploading your timetable. Please try again.'
         );
         setCurrentStep('error');
-        return;
       }
-
-      if (result.entries.length === 0) {
-        setErrorMessage(
-          'No class blocks could be detected in this timetable image. Please try a clearer, higher-resolution photo.'
-        );
-        setCurrentStep('error');
-        return;
-      }
-
-      setExtractedEntries(result.entries);
-      setCurrentStep('review');
     })();
 
     return () => {
