@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   Platform,
   Share,
   Image,
-  ActivityIndicator,
 } from 'react-native';
 import { FriendAvailability, BestWindow } from '../../types/dashboard';
 import { COLORS } from '../../constants/colors';
@@ -16,7 +15,6 @@ import { FONTS } from '../../constants/typography';
 import { UserAvatarSilhouette } from '../icons/NavIcons';
 import {
   isFriendScheduleRestricted,
-  sendAvailabilityPing,
 } from '../../services/dashboardService';
 import {
   formatStandardTime,
@@ -40,36 +38,11 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
   onClose,
   onCompareTimetable,
 }) => {
-  const [pingSent, setPingSent] = useState(false);
-  const [isSendingPing, setIsSendingPing] = useState(false);
-  const [pingError, setPingError] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
-  // [HS-13] Mounted, visibility, active-friend, and AbortController guards for in-flight ping requests
-  const isMountedRef = useRef(true);
-  const visibleRef = useRef(visible);
-  const activeFriendIdRef = useRef<string | undefined>(friend?.id);
-  const pingAbortRef = useRef<AbortController | null>(null);
-  visibleRef.current = visible;
-  activeFriendIdRef.current = friend?.id;
-
+  // Reset avatar fallback state whenever modal closes or friend changes
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      pingAbortRef.current?.abort();
-    };
-  }, []);
-
-  // Reset in-modal ping confirmation, error, and avatar fallback state whenever modal closes or friend changes
-  useEffect(() => {
-    pingAbortRef.current?.abort();
     setAvatarError(false);
-    setIsSendingPing(false);
-    setPingError(null);
-    if (!visible) {
-      setPingSent(false);
-    }
   }, [visible, friend?.id]);
 
   if (!friend) return null;
@@ -109,49 +82,6 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
         : isFree
           ? '● VACANT NOW'
           : '■ CURRENTLY OCCUPIED';
-
-  const handleSendPing = async () => {
-    if (isSendingPing) return;
-    const targetId = friend.id;
-    pingAbortRef.current?.abort();
-    const controller = new AbortController();
-    pingAbortRef.current = controller;
-
-    setIsSendingPing(true);
-    setPingError(null);
-    try {
-      await sendAvailabilityPing(targetId, undefined, controller.signal);
-      if (
-        !isMountedRef.current ||
-        !visibleRef.current ||
-        activeFriendIdRef.current !== targetId ||
-        controller.signal.aborted
-      ) {
-        return;
-      }
-      setPingSent(true);
-    } catch (err: any) {
-      if (
-        err?.name === 'AbortError' ||
-        !isMountedRef.current ||
-        !visibleRef.current ||
-        activeFriendIdRef.current !== targetId
-      ) {
-        return;
-      }
-      setPingError(
-        err?.message || 'Unable to send availability ping. Please try again.'
-      );
-    } finally {
-      if (
-        isMountedRef.current &&
-        activeFriendIdRef.current === targetId &&
-        !controller.signal.aborted
-      ) {
-        setIsSendingPing(false);
-      }
-    }
-  };
 
   return (
     <Modal
@@ -277,20 +207,6 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             )}
           </View>
 
-          {pingError && (
-            <View style={modalStyles.errorBanner}>
-              <Text style={modalStyles.errorBannerText}>{pingError}</Text>
-            </View>
-          )}
-
-          {pingSent && (
-            <View style={modalStyles.feedbackBanner}>
-              <Text style={modalStyles.feedbackBannerText}>
-                ✓ Availability ping sent to {friend.name.split(' ')[0]}! They’ll receive a notification.
-              </Text>
-            </View>
-          )}
-
           <View style={modalStyles.actionButtonsRow}>
             {!isRestricted && (
               <TouchableOpacity
@@ -308,24 +224,13 @@ export const FriendDetailModal: React.FC<FriendDetailModalProps> = ({
             )}
 
             <TouchableOpacity
-              style={[
-                modalStyles.primaryActionButton,
-                pingSent && modalStyles.primaryActionButtonSent,
-                isSendingPing && modalStyles.primaryActionButtonDisabled,
-              ]}
-              onPress={pingSent ? onClose : handleSendPing}
-              disabled={isSendingPing}
+              style={modalStyles.primaryActionButton}
+              onPress={onClose}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={pingSent ? 'Done' : `Send availability ping to ${friend.name}`}
+              accessibilityLabel={`Close ${friend.name}'s details`}
             >
-              {isSendingPing ? (
-                <ActivityIndicator size="small" color={COLORS.white} />
-              ) : (
-                <Text style={modalStyles.primaryActionButtonText}>
-                  {pingSent ? 'Done' : 'Send Ping'}
-                </Text>
-              )}
+              <Text style={modalStyles.primaryActionButtonText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -689,21 +594,6 @@ const modalStyles = StyleSheet.create({
     color: '#173A22',
     lineHeight: 17,
   },
-  errorBanner: {
-    backgroundColor: '#F6E9E7',
-    borderWidth: 1,
-    borderColor: '#DDA8A3',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 12,
-  },
-  errorBannerText: {
-    fontFamily: FONTS.medium,
-    fontSize: 12.5,
-    color: '#642420',
-    lineHeight: 17,
-  },
   actionButtonsRow: {
     flexDirection: 'row',
     gap: 10,
@@ -733,12 +623,6 @@ const modalStyles = StyleSheet.create({
     paddingHorizontal: 10,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  primaryActionButtonSent: {
-    backgroundColor: '#38533F',
-  },
-  primaryActionButtonDisabled: {
-    opacity: 0.7,
   },
   primaryActionButtonText: {
     fontFamily: FONTS.bold,
