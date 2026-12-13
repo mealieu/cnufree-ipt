@@ -152,7 +152,7 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
     });
   }, [friends, window, dateKey]);
 
-  // Notice text dynamically mentioning private friends
+  // Notice text dynamically mentioning private friends or partial availability
   const noticeText = useMemo(() => {
     const privateFriends = friends.filter(
       (f) => f.isPrivate || f.scheduleState === 'privacy-restricted'
@@ -164,8 +164,11 @@ export const CommonFreeTimeModal: React.FC<CommonFreeTimeModalProps> = ({
       const verb = privateFriends.length === 1 ? 'shares' : 'share';
       return `${names} ${verb} availability only; event details stay hidden. Viewing a free window doesn't create an event.`;
     }
+    if (window && !window.isAllFree) {
+      return `${window.freeCount} of ${window.totalCount} friends are free during this window. Viewing a free window doesn't create an event.`;
+    }
     return "All available friends have open time during this window. Viewing a free window doesn't create an event.";
-  }, [friends]);
+  }, [friends, window]);
 
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'shared' | 'error'>('idle');
 

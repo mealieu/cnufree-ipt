@@ -90,8 +90,9 @@ export const SharedFreeWindowBanner: React.FC<SharedFreeWindowBannerProps> = ({
   const additionalCount = freeWindows.length - 1;
   const friendsCount = primaryWindow.freeCount;
 
-  const friendsLabel =
-    friendsCount === 1
+  const friendsLabel = !primaryWindow.isAllFree
+    ? `${primaryWindow.freeCount} of ${primaryWindow.totalCount} friends free`
+    : friendsCount === 1
       ? '1 friend free'
       : `All ${friendsCount} friends free`;
 

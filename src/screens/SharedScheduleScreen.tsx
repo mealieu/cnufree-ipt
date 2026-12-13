@@ -407,11 +407,15 @@ export const SharedScheduleScreen: React.FC<SharedScheduleScreenProps> = ({
               {/* ================= 5A. OVERLAPPING FREE WINDOW BANNER (SS-04) ================= */}
               {activeMembers.length > 0 && (
                 <SharedFreeWindowBanner
-                  freeWindows={allFreeWindows}
+                  freeWindows={
+                    allFreeWindows.length > 0 ? allFreeWindows : partialWindows
+                  }
                   currentDate={currentDate}
                   onPressBanner={() => {
                     if (allFreeWindows.length > 0) {
                       setSelectedFreeWindow(allFreeWindows[0]);
+                    } else if (partialWindows.length > 0) {
+                      setSelectedFreeWindow(partialWindows[0]);
                     } else {
                       setIsEmptyFreeTimeModalOpen(true);
                     }

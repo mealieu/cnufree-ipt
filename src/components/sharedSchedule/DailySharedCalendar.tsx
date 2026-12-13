@@ -423,32 +423,55 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                 );
               })}
 
-            {/* Partial Free Pills (e.g. "3 of 4") (SS-04 Visual Indicators) */}
+            {/* Partial Free Bands (e.g. "2 of 3") (SS-04 Visual Indicators) */}
             {highlightFreeWindows &&
               partialWindows.map((pfw) => {
-                if (pfw.endHour <= startHour || pfw.startHour >= endHour) {
+                const clampedStart = Math.max(startHour, pfw.startHour);
+                const clampedEnd = Math.min(endHour, pfw.endHour);
+                if (clampedEnd <= clampedStart) {
                   return null;
                 }
-                const clampedStart = Math.max(startHour, pfw.startHour);
-                const top = (clampedStart - startHour) * HOUR_HEIGHT + 4;
+                const top = (clampedStart - startHour) * HOUR_HEIGHT;
+                const height = (clampedEnd - clampedStart) * HOUR_HEIGHT;
+                const isCompact = height < 42;
                 const isSelected = selectedWindowId === pfw.id;
 
                 return (
                   <TouchableOpacity
                     key={pfw.id}
                     style={[
-                      styles.partialFreePillContainer,
-                      { top },
-                      isSelected && styles.partialFreePillContainerSelected,
+                      styles.partialWindowBand,
+                      {
+                        top,
+                        height,
+                      },
+                      isCompact && styles.partialWindowBandCompact,
+                      isSelected && styles.partialWindowBandSelected,
                     ]}
                     onPress={() => onFreeWindowPress?.(pfw)}
                     activeOpacity={0.8}
                     accessibilityLabel={`Partial free period: ${pfw.timeRange}, ${pfw.label}`}
                     accessibilityRole="button"
                   >
-                    <View style={styles.partialFreePill}>
-                      <Text style={styles.partialFreePillText}>
-                        {pfw.label}
+                    <View
+                      style={[
+                        styles.partialBandContent,
+                        isCompact && styles.partialBandContentCompact,
+                      ]}
+                    >
+                      <View style={styles.partialFreePill}>
+                        <Text style={styles.partialFreePillText}>
+                          {pfw.label}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.partialBandTimeText,
+                          isCompact && styles.partialBandTimeTextCompact,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {pfw.timeRange}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -806,13 +829,43 @@ const styles = StyleSheet.create({
     color: '#1A291E',
     marginTop: 4,
   },
-  partialFreePillContainer: {
+  partialWindowBand: {
     position: 'absolute',
-    left: 10,
-    zIndex: 3,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(215, 239, 222, 0.36)',
+    borderLeftWidth: 3,
+    borderLeftColor: '#7A9680',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    justifyContent: 'center',
+    zIndex: 1,
   },
-  partialFreePillContainerSelected: {
-    transform: [{ scale: 1.08 }],
+  partialWindowBandCompact: {
+    paddingVertical: 2,
+  },
+  partialWindowBandSelected: {
+    backgroundColor: 'rgba(195, 233, 206, 0.65)',
+    borderLeftColor: '#354839',
+    borderLeftWidth: 4,
+  },
+  partialBandContent: {
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  partialBandContentCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  partialBandTimeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: '#2A3F2E',
+  },
+  partialBandTimeTextCompact: {
+    fontSize: 11,
   },
   partialFreePill: {
     backgroundColor: '#E4ECE2',
