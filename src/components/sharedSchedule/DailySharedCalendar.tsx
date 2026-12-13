@@ -79,6 +79,60 @@ const HatchedLinesBackground: React.FC<{
   </Svg>
 );
 
+function findWidestFreeColumnRun(
+  friends: DailyCalendarProps['friends'],
+  dateKey: string,
+  windowStart: number,
+  windowEnd: number
+): { startIdx: number; count: number } {
+  if (friends.length === 0) {
+    return { startIdx: 0, count: 1 };
+  }
+
+  let bestStart = 0;
+  let bestCount = 0;
+  let currentStart = 0;
+  let currentCount = 0;
+
+  friends.forEach((friend, idx) => {
+    const isMissing =
+      friend.hasMissingSchedule || friend.scheduleState === 'missing';
+    const isUnavailable =
+      friend.isUnavailable || friend.scheduleState === 'unavailable';
+    const isPrivateBlocked =
+      friend.canViewSchedule === false && !isMissing && !isUnavailable;
+    const schedule = friend.scheduleByDate[dateKey] || [];
+    const hasOverlap = schedule.some(
+      (item) =>
+        item.isBusy &&
+        item.startHour < windowEnd - 0.01 &&
+        item.endHour > windowStart + 0.01
+    );
+
+    const isFree =
+      !isMissing && !isUnavailable && !isPrivateBlocked && !hasOverlap;
+
+    if (isFree) {
+      if (currentCount === 0) {
+        currentStart = idx;
+      }
+      currentCount++;
+      if (currentCount > bestCount) {
+        bestStart = currentStart;
+        bestCount = currentCount;
+      }
+    } else {
+      currentCount = 0;
+    }
+  });
+
+  if (bestCount === 0) {
+    return { startIdx: 0, count: friends.length };
+  }
+
+  return { startIdx: bestStart, count: bestCount };
+}
+
 export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
   date,
   dateKey,
@@ -380,6 +434,7 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                 if (clampedEnd <= clampedStart) return null;
                 const top = (clampedStart - startHour) * HOUR_HEIGHT;
                 const height = (clampedEnd - clampedStart) * HOUR_HEIGHT;
+                const isCompact = height < 46;
                 const isSelected = selectedWindowId === fw.id;
 
                 return (
@@ -391,6 +446,7 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                         top,
                         height,
                       },
+                      isCompact && styles.freeWindowBandCompact,
                       isSelected && styles.freeWindowBandSelected,
                     ]}
                     onPress={() => onFreeWindowPress?.(fw)}
@@ -398,7 +454,12 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                     accessibilityLabel={`Common free time: ${fw.timeRange}, ${fw.label}`}
                     accessibilityRole="button"
                   >
-                    <View style={styles.freeBandBadgeRow}>
+                    <View
+                      style={[
+                        styles.freeBandContent,
+                        isCompact && styles.freeBandContentCompact,
+                      ]}
+                    >
                       <View style={styles.allFreePill}>
                         <Svg
                           width={11}
@@ -417,8 +478,16 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                         </Svg>
                         <Text style={styles.allFreePillText}>{fw.label}</Text>
                       </View>
+                      <Text
+                        style={[
+                          styles.freeBandTimeText,
+                          isCompact && styles.freeBandTimeTextCompact,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {fw.timeRange}
+                      </Text>
                     </View>
-                    <Text style={styles.freeBandTimeText}>{fw.timeRange}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -433,8 +502,15 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                 }
                 const top = (clampedStart - startHour) * HOUR_HEIGHT;
                 const height = (clampedEnd - clampedStart) * HOUR_HEIGHT;
-                const isCompact = height < 42;
+                const isCompact = height < 46;
                 const isSelected = selectedWindowId === pfw.id;
+                const { startIdx, count } = findWidestFreeColumnRun(
+                  friends,
+                  dateKey,
+                  clampedStart,
+                  clampedEnd
+                );
+                const totalCols = Math.max(1, friends.length);
 
                 return (
                   <TouchableOpacity
@@ -457,6 +533,10 @@ export const DailySharedCalendar: React.FC<DailyCalendarProps> = ({
                       style={[
                         styles.partialBandContent,
                         isCompact && styles.partialBandContentCompact,
+                        {
+                          marginLeft: `${(startIdx / totalCols) * 100}%`,
+                          width: `${(count / totalCols) * 100}%`,
+                        },
                       ]}
                     >
                       <View style={styles.partialFreePill}>
@@ -797,25 +877,34 @@ const styles = StyleSheet.create({
     borderLeftColor: '#354839',
     borderRadius: 6,
     paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 4,
     justifyContent: 'center',
+    overflow: 'hidden',
     zIndex: 1,
+  },
+  freeWindowBandCompact: {
+    paddingVertical: 2,
   },
   freeWindowBandSelected: {
     backgroundColor: 'rgba(195, 233, 206, 0.85)',
     borderLeftColor: '#1A5A31',
     borderLeftWidth: 5,
   },
-  freeBandBadgeRow: {
+  freeBandContent: {
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  freeBandContentCompact: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   allFreePill: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#4C5D50',
     paddingHorizontal: 8,
-    paddingVertical: 3.5,
+    paddingVertical: 2.5,
     borderRadius: 12,
   },
   allFreePillText: {
@@ -825,9 +914,11 @@ const styles = StyleSheet.create({
   },
   freeBandTimeText: {
     fontFamily: FONTS.bold,
-    fontSize: 13,
+    fontSize: 12.5,
     color: '#1A291E',
-    marginTop: 4,
+  },
+  freeBandTimeTextCompact: {
+    fontSize: 11.5,
   },
   partialWindowBand: {
     position: 'absolute',
@@ -837,9 +928,9 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
     borderLeftColor: '#7A9680',
     borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 4,
     justifyContent: 'center',
+    overflow: 'hidden',
     zIndex: 1,
   },
   partialWindowBandCompact: {
@@ -852,7 +943,9 @@ const styles = StyleSheet.create({
   },
   partialBandContent: {
     alignItems: 'flex-start',
+    paddingHorizontal: 6,
     gap: 3,
+    overflow: 'hidden',
   },
   partialBandContentCompact: {
     flexDirection: 'row',
@@ -863,6 +956,7 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 12,
     color: '#2A3F2E',
+    flexShrink: 1,
   },
   partialBandTimeTextCompact: {
     fontSize: 11,
