@@ -49,6 +49,8 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittingUserId, setSubmittingUserId] = useState<string | null>(null);
+  const [inFlightAddIds, setInFlightAddIds] = useState<Set<string>>(new Set());
+  const inFlightAddIdsRef = useRef<Set<string>>(new Set());
 
   // Set of user IDs with pending sent friend request status
   const [pendingUserIds, setPendingUserIds] = useState<Set<string>>(new Set());
@@ -183,45 +185,85 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
     };
   }, [searchQuery, executeSearch]);
 
-  // Handler for Add Friend action button persisted via POST /api/friends/requests
+  // Handler for Add Friend action button — optimistic instant UI with rollback on error
   const handleAddFriend = useCallback(
     async (user: DiscoverableUser) => {
-      if (submittingUserId) return;
+      if (
+        inFlightAddIdsRef.current.has(user.id) ||
+        submittingUserId === user.id
+      ) {
+        return;
+      }
 
-      setSubmittingUserId(user.id);
+      // Snapshot previous state for rollback if the API call fails
+      const previousConnectionStatus = user.connectionStatus ?? 'none';
+      const wasAlreadyPending = pendingUserIds.has(user.id);
+
+      inFlightAddIdsRef.current.add(user.id);
+      setInFlightAddIds((prev) => {
+        const next = new Set(prev);
+        next.add(user.id);
+        return next;
+      });
       setErrorMessage(null);
       setStatusMessage(null);
+
+      // Optimistically mark user as pending immediately on tap (no blocking spinner)
+      setPendingUserIds((prev) => {
+        const next = new Set(prev);
+        next.add(user.id);
+        return next;
+      });
+      setMatchingUsers((prev) =>
+        prev.map((u) =>
+          u.id === user.id ? { ...u, connectionStatus: 'pending_sent' } : u
+        )
+      );
+      setFeedbackUser(user);
+      setSentRequestsCount((prev) => prev + 1);
 
       try {
         const createdRequest = await friendsService.sendFriendRequest(user.id);
         if (!isMountedRef.current) return;
 
         sentRequestIdByUserIdRef.current.set(user.id, createdRequest.id);
-        setPendingUserIds((prev) => {
-          const next = new Set(prev);
-          next.add(user.id);
-          return next;
-        });
-        setMatchingUsers((prev) =>
-          prev.map((u) =>
-            u.id === user.id ? { ...u, connectionStatus: 'pending_sent' } : u
-          )
-        );
-        setFeedbackUser(user);
-        setSentRequestsCount((prev) => prev + 1);
         onAddFriend?.(user, createdRequest);
       } catch (err: any) {
         if (!isMountedRef.current) return;
+
+        // Rollback optimistic state on failure
+        if (!wasAlreadyPending) {
+          setPendingUserIds((prev) => {
+            const next = new Set(prev);
+            next.delete(user.id);
+            return next;
+          });
+        }
+        setMatchingUsers((prev) =>
+          prev.map((u) =>
+            u.id === user.id
+              ? { ...u, connectionStatus: previousConnectionStatus }
+              : u
+          )
+        );
+        setFeedbackUser((prev) => (prev?.id === user.id ? null : prev));
+        setSentRequestsCount((prev) => Math.max(0, prev - 1));
         setErrorMessage(
           err?.message || `Failed to send friend request to ${user.name}.`
         );
       } finally {
+        inFlightAddIdsRef.current.delete(user.id);
         if (isMountedRef.current) {
-          setSubmittingUserId(null);
+          setInFlightAddIds((prev) => {
+            if (!prev.has(user.id)) return prev;
+            const next = new Set(prev);
+            next.delete(user.id);
+            return next;
+          });
         }
       }
     },
-    [onAddFriend, submittingUserId]
+    [onAddFriend, pendingUserIds, submittingUserId]
   );
 
   // Handler when clicking a Pending button: cancels the outgoing request via DELETE /api/friends/requests/:id
@@ -474,6 +516,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                 const isConnected = user.connectionStatus === 'connected';
                 const isIncoming = user.connectionStatus === 'pending_received';
                 const isSubmittingThisUser = submittingUserId === user.id;
+                const isAddingThisUser = inFlightAddIds.has(user.id);
                 const hasAvatar = !!user.avatarUrl && !failedImageIds[user.id];
 
                 return (
@@ -534,7 +577,7 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                       <TouchableOpacity
                         style={styles.pendingButton}
                         onPress={() => handlePressPending(user)}
-                        disabled={Boolean(submittingUserId)}
+                        disabled={Boolean(submittingUserId) || isAddingThisUser}
                         activeOpacity={0.8}
                         accessibilityRole="button"
                         accessibilityLabel={`Cancel pending friend request to ${user.name}`}
@@ -549,16 +592,12 @@ export const FriendSearchScreen: React.FC<FriendSearchScreenProps> = ({
                       <TouchableOpacity
                         style={styles.addFriendButton}
                         onPress={() => handleAddFriend(user)}
-                        disabled={Boolean(submittingUserId)}
+                        disabled={isAddingThisUser || submittingUserId === user.id}
                         activeOpacity={0.75}
                         accessibilityRole="button"
                         accessibilityLabel={`Add friend ${user.name}`}
                       >
-                        {isSubmittingThisUser ? (
-                          <ActivityIndicator size="small" color="#102A18" />
-                        ) : (
-                          <Text style={styles.addFriendButtonText}>+ Add friend</Text>
-                        )}
+                        <Text style={styles.addFriendButtonText}>+ Add friend</Text>
                       </TouchableOpacity>
                     )}
                   </View>
